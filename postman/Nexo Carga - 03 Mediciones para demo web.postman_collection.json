@@ -1,0 +1,340 @@
+{
+  "info": {
+    "name": "Nexo Carga — 03 Mediciones para demo web",
+    "description": "Para usar junto con la web: primero creás la orden, registrás la tara y la activás desde Nexo Carga (nunca desde aquí). Después completás 'orderNumber' en el entorno con el número de ESA orden (no se reemplaza automáticamente por ningún script de esta colección) y usás esta colección para simular el equipo de medición, mirando los resultados en la web a medida que avanzás. Pocos requests, uno a la vez con Send - no está pensada para Run. No crea órdenes, no registra tara, no activa, no acepta alarmas ni registra pesaje final: todo eso se hace desde la web. Entorno: 'Nexo Carga — Local'.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "function requerida(nombre) {",
+          "    var valor = pm.variables.get(nombre);",
+          "    if (valor === undefined || valor === null || valor === '') {",
+          "        throw new Error('Falta la variable \"' + nombre + '\". Completá el entorno \"Nexo Carga — Local\" (y, para los pasos 2 en adelante, el \"orderNumber\" de la orden que creaste en la web) antes de continuar.');",
+          "    }",
+          "}",
+          "requerida('baseUrl');",
+          "if (pm.info.requestName !== '01 - Iniciar sesión') {",
+          "    requerida('jwtToken');",
+          "}",
+          "if (pm.info.requestName.indexOf('01 -') !== 0) {",
+          "    requerida('orderNumber');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Iniciar sesión",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+            { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] },
+        "description": "También puede usarse con un usuario operador (operadorUsername/operadorPassword del entorno): enviar telemetría no es exclusivo de supervisor."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    pm.collectionVariables.set('jwtToken', pm.response.text());",
+              "    pm.test('login OK', function () { pm.expect(pm.response.text().split('.').length).to.eql(3); });",
+              "} else {",
+              "    pm.collectionVariables.set('jwtToken', '');",
+              "    pm.test('login fallo: revisar credenciales del entorno', function () {",
+              "        pm.expect.fail('Login respondió ' + pm.response.code + '. jwtToken quedó vacío.');",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Consultar la orden y comprobar que está habilitada",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}"]
+        },
+        "description": "Completá 'orderNumber' en el entorno con el número de la orden que ya creaste, registraste tara y activaste desde la web. Este request NO la crea ni la activa: solo comprueba que esté lista (estado 2 y ya activada) y calcula, a partir del preset REAL de esa orden, las cuatro masas de ejemplo de los próximos pasos - nunca asume 2500 kg."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('la orden existe', function () { pm.response.to.have.status(200); });",
+              "if (body.estado !== 2 || !body.fechaActivacion) {",
+              "    throw new Error('La orden ' + pm.collectionVariables.get('orderNumber') + ' no está habilitada para recibir lecturas ' +",
+              "        '(estado=' + body.estado + ', activada=' + Boolean(body.fechaActivacion) + '). Creala, registrale la tara y activala desde la web antes de seguir.');",
+              "}",
+              "var preset = Number(body.presetKg);",
+              "pm.collectionVariables.set('presetReal', String(preset));",
+              "pm.collectionVariables.set('masaPaso1', String(Math.round(preset * 0.2)));",
+              "pm.collectionVariables.set('masaPaso2', String(Math.round(preset * 0.5)));",
+              "pm.collectionVariables.set('masaPaso3', String(Math.round(preset * 0.8)));",
+              "pm.collectionVariables.set('masaPaso4', String(preset));",
+              "console.log('Preset real: ' + preset + ' kg. Masas de ejemplo: ' + Math.round(preset * 0.2) + ', ' + Math.round(preset * 0.5) + ', ' + Math.round(preset * 0.8) + ', ' + preset + ' kg.');",
+              "pm.test('orden habilitada (estado 2, ya activada)', function () { pm.expect(body.estado).to.eql(2); pm.expect(body.fechaActivacion).to.not.be.null; });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02b - Consultar el umbral de alarmas vigente",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": { "raw": "{{baseUrl}}/api/v1/alarmas/configuracion", "host": ["{{baseUrl}}"], "path": ["api", "v1", "alarmas", "configuracion"] },
+        "description": "Solo consulta (nunca modifica) el umbral ya configurado, para calcular una temperatura que lo supere en el paso de la alarma. Si responde 404, no hay configuración todavía: configurala desde la web (Configuración de alarmas) antes de seguir - esta colección no la crea por vos."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 404) {",
+              "    throw new Error('Todavía no hay un umbral de alarmas configurado. Configuralo desde la web (Configuración de alarmas) antes de continuar.');",
+              "}",
+              "var body = pm.response.json();",
+              "pm.collectionVariables.set('umbralVigente', String(body.umbralTemperaturaC));",
+              "pm.collectionVariables.set('temperaturaConAlarma', (Number(body.umbralTemperaturaC) + 2).toFixed(2));",
+              "pm.test('umbral consultado', function () { pm.response.to.have.status(200); });",
+              "console.log('Umbral vigente: ' + body.umbralTemperaturaC + ' C. Temperatura que se va a usar para la alarma: ' + pm.collectionVariables.get('temperaturaConAlarma') + ' C.');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Enviar primera medición",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": {{masaPaso1}},\n  \"densidad\": 0.5400,\n  \"temperaturaC\": 20.00,\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        },
+        "description": "masaAcumuladaKg (kg, ACUMULADA, no se suma a nada previo) = 20% del preset real de esta orden. densidad (sin unidad confirmada) = 0.5400. temperaturaC (°C) = 20, a propósito por debajo de cualquier umbral razonable. caudalKgH (kg/h) = 3000. Después de este Send, la web (detalle de la orden, y la fila en Órdenes → En curso) debería mostrar esta masa, temperatura, densidad y caudal en los próximos ~3 segundos (sondeo automático de la interfaz) - no hace falta recargar la página. No hay una espera mínima exigida entre lecturas para que se acepten: simplemente no se puede enviar una masa menor a la última aceptada."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte + ' masaAcumuladaKg=' + body.masaAcumuladaKg);",
+              "pm.test('aceptada (revisar el body si falla: un 200 solo no demuestra aceptación)', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Enviar medición de avance",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": {{masaPaso2}},\n  \"densidad\": 0.5400,\n  \"temperaturaC\": 20.00,\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        },
+        "description": "50% del preset real: mayor que el paso anterior (20%), así que no se descarta por masa decreciente. Sigue siendo ACUMULADA: la orden queda en este valor total, no en 20%+50%."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte + ' masaAcumuladaKg=' + body.masaAcumuladaKg);",
+              "pm.test('aceptada', function () { pm.response.to.have.status(200); pm.expect(body.aceptada).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Enviar medición con temperatura que genera alarma",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": {{masaPaso3}},\n  \"densidad\": 0.5400,\n  \"temperaturaC\": {{temperaturaConAlarma}},\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        },
+        "description": "80% del preset real, con la temperatura calculada en el paso 02b (umbral real + 2 °C) - siempre por encima del umbral vigente, nunca un 33 fijo. Esto deja una alarma pendiente visible en la pestaña Alarmas de la orden (en la web) y un correo nuevo en el receptor SMTP local, ANTES de terminar la carga."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte + ' temperaturaC=' + body.temperaturaC);",
+              "pm.test('aceptada', function () { pm.response.to.have.status(200); pm.expect(body.aceptada).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Enviar medición que alcanza el objetivo de carga",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": {{masaPaso4}},\n  \"densidad\": 0.5400,\n  \"temperaturaC\": 20.00,\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        },
+        "description": "100% del preset real (vuelve a una temperatura segura: la alarma del paso anterior ya quedó registrada, no hace falta repetirla). Alcanzar el preset NO cierra la carga sola: seguís desde la web con Cerrar carga, Pesaje final y, recién ahí, Conciliación."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte + ' masaAcumuladaKg=' + body.masaAcumuladaKg);",
+              "pm.test('aceptada, alcanza el preset', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "    pm.expect(Number(body.masaAcumuladaKg)).to.eql(Number(pm.collectionVariables.get('presetReal')));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07a - Consultar el resultado: detalle de la orden",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}"]
+        },
+        "description": "La orden debe seguir en estado 2 (todavía no se cerró), con el snapshot de la última medición enviada."
+      },
+      "event": {
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["var body = pm.response.json(); pm.test('snapshot con la última masa enviada', function () { pm.response.to.have.status(200); pm.expect(Number(body.masaAcumuladaKg)).to.eql(Number(pm.collectionVariables.get('presetReal'))); });"]
+        }
+      }
+    },
+    {
+      "name": "07b - Consultar el resultado: lecturas almacenadas",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/historico",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "historico"]
+        },
+        "description": "Si la orden no tiene un intervalo de muestreo configurado, deben verse las cuatro lecturas enviadas (03 a 06); si tiene uno configurado, puede verse menos - eso no significa que se haya rechazado ninguna (ver 'Problemas frecuentes' en la guía)."
+      },
+      "event": {
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('responde con el histórico (puede tener 4 filas o menos, según el intervalo configurado)', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().length).to.be.at.least(1); });"]
+        }
+      }
+    },
+    {
+      "name": "07c - Consultar el resultado: alarmas",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/alarmas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "alarmas"]
+        },
+        "description": "Debe verse al menos una alarma, generada por el paso 05 - pendiente hasta que la aceptes desde la web."
+      },
+      "event": {
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["var alarmas = pm.response.json(); pm.test('hay al menos una alarma (la del paso 05)', function () { pm.response.to.have.status(200); pm.expect(alarmas.length).to.be.at.least(1); });"]
+        }
+      }
+    }
+  ],
+  "variable": [
+    { "key": "jwtToken", "value": "", "type": "string", "description": "Lo completa el test de 01 - Iniciar sesión." },
+    { "key": "presetReal", "value": "", "type": "string" },
+    { "key": "masaPaso1", "value": "", "type": "string" },
+    { "key": "masaPaso2", "value": "", "type": "string" },
+    { "key": "masaPaso3", "value": "", "type": "string" },
+    { "key": "masaPaso4", "value": "", "type": "string" },
+    { "key": "umbralVigente", "value": "", "type": "string" },
+    { "key": "temperaturaConAlarma", "value": "", "type": "string" }
+  ]
+}

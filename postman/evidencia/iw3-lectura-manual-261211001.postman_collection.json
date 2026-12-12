@@ -1,0 +1,78 @@
+{
+  "info": {
+    "name": "iw3 - Lectura unica sobre orden 261211001 (recorrido manual del usuario)",
+    "description": "Envia UNA sola lectura valida (masaAcumuladaKg 500, temperaturaC 22, densidad 0.55, caudalKgH 3000) sobre la orden 261211001, que el usuario ya recorrio manualmente por la web (tara registrada y activada). No ejercita el resto del circuito, no cierra ni finaliza la orden, y no toca la orden 261210001 (reservada, usada para otra prueba manual).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "orderNumber", "value": "261211001" }
+  ],
+  "item": [
+    {
+      "name": "01 - Login supervisor",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+            { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('login responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Lectura unica sobre la orden 261211001 (masa 500, temp 22, densidad 0.55, caudal 3000)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": 500,\n  \"densidad\": 0.55,\n  \"temperaturaC\": 22,\n  \"caudalKgH\": 3000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('lectura responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('la lectura se acepto (no descartada)', function () { pm.expect(d.aceptada).to.be.true; });",
+              "pm.test('los valores devueltos coinciden con los enviados', function () {",
+              "    pm.expect(d.masaAcumuladaKg).to.eql(500);",
+              "    pm.expect(d.temperaturaC).to.eql(22);",
+              "    pm.expect(d.densidad).to.eql(0.55);",
+              "    pm.expect(d.caudalKgH).to.eql(3000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

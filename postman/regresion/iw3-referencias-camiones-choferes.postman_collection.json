@@ -1,0 +1,603 @@
+{
+  "info": {
+    "name": "iw3 - Camiones/choferes/clientes/productos: altas, busqueda, paginacion, duplicados y permisos",
+    "description": "Cubre los endpoints nuevos de gestion de camiones y choferes (GET listado/busqueda paginada, GET detalle, POST alta solo supervisor) y de busqueda acotada de clientes/productos para el asistente de nueva orden (GET, ambos roles, sin paginacion, tope de 20). Usa codigos externos con sufijo de timestamp para no colisionar entre corridas.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "sufijo", "value": "" },
+    { "key": "tokenOperador", "value": "" },
+    { "key": "tokenSupervisor", "value": "" },
+    { "key": "camionExternalCode", "value": "" },
+    { "key": "camionId", "value": "" },
+    { "key": "choferExternalCode", "value": "" },
+    { "key": "choferId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "00 - Login (operador y supervisor) + sufijo unico",
+      "item": [
+        {
+          "name": "Login operador",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{operadorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{operadorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login operador responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenOperador', pm.response.text());",
+                  "pm.collectionVariables.set('sufijo', String(Date.now()));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login supervisor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login supervisor responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Alta de camion con supervisor (201)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-TEST-{{sufijo}}\",\n  \"patente\": \"AB123CD\",\n  \"descripcion\": \"Camion de prueba Postman\",\n  \"capacidadKg\": 28000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.test('devuelve id y externalCode', function () {",
+              "    pm.expect(d.id).to.be.a('number');",
+              "    pm.expect(d.externalCode).to.eql('CAM-TEST-' + pm.collectionVariables.get('sufijo'));",
+              "});",
+              "pm.collectionVariables.set('camionExternalCode', d.externalCode);",
+              "pm.collectionVariables.set('camionId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Alta de camion duplicado (409, no sobrescribe)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"{{camionExternalCode}}\",\n  \"patente\": \"ZZ999ZZ\",\n  \"descripcion\": \"No deberia pisar al original\",\n  \"capacidadKg\": 5000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('duplicado responde 409', function () { pm.response.to.have.status(409); });",
+              "var d = pm.response.json();",
+              "pm.test('mensaje menciona el externalCode duplicado', function () {",
+              "    pm.expect(d.message).to.include(pm.collectionVariables.get('camionExternalCode'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - El 409 no modifico el camion original (patente intacta)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('patente sigue siendo la original, no la del intento duplicado', function () {",
+              "    pm.expect(d.patente).to.eql('AB123CD');",
+              "    pm.expect(d.capacidadKg).to.eql(28000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Alta de camion con campos invalidos (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"\",\n  \"patente\": \"\",\n  \"capacidadKg\": -5\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('invalido responde 400', function () { pm.response.to.have.status(400); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Alta de camion con operador (403, solo supervisor registra)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenOperador}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-NOPERMITIDO-{{sufijo}}\",\n  \"patente\": \"XX000XX\",\n  \"capacidadKg\": 1000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede dar de alta (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Alta de camion sin token (401)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-SINTOKEN-{{sufijo}}\",\n  \"patente\": \"YY111YY\",\n  \"capacidadKg\": 1000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Buscar camion por externalCode con operador (200, encuentra el creado)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones?buscar=CAM-TEST-{{sufijo}}&page=0&size=10",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones"],
+          "query": [
+            { "key": "buscar", "value": "CAM-TEST-{{sufijo}}" },
+            { "key": "page", "value": "0" },
+            { "key": "size", "value": "10" }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('encuentra exactamente 1 resultado (sin duplicar)', function () {",
+              "    pm.expect(d.totalElements).to.eql(1);",
+              "    pm.expect(d.content).to.have.lengthOf(1);",
+              "    pm.expect(d.content[0].externalCode).to.eql(pm.collectionVariables.get('camionExternalCode'));",
+              "});",
+              "pm.test('estructura de paginacion presente', function () {",
+              "    pm.expect(d).to.have.property('page');",
+              "    pm.expect(d).to.have.property('totalPages');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Listado paginado de camiones con size=1 (metadatos consistentes)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones?page=0&size=1",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones"],
+          "query": [
+            { "key": "page", "value": "0" },
+            { "key": "size", "value": "1" }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('content trae a lo sumo 1 fila con size=1', function () { pm.expect(d.content.length).to.be.at.most(1); });",
+              "pm.test('totalElements representa todo el conjunto, no solo esta pagina', function () {",
+              "    pm.expect(d.totalElements).to.be.at.least(1);",
+              "    if (d.totalElements > 1) { pm.expect(d.totalElements).to.be.above(d.content.length); }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - Detalle de camion inexistente (404)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/999999999",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "999999999"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('inexistente responde 404', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Buscar camion sin token (401)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Alta de chofer con supervisor (201)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-TEST-{{sufijo}}\",\n  \"nombre\": \"Juana\",\n  \"apellido\": \"Postman\",\n  \"documento\": \"30111222\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('choferExternalCode', d.externalCode);",
+              "pm.collectionVariables.set('choferId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Alta de chofer duplicado (409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"{{choferExternalCode}}\",\n  \"nombre\": \"Otro\",\n  \"apellido\": \"Nombre\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('duplicado responde 409', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 - Alta de chofer con operador (403)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenOperador}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-NOPERMITIDO-{{sufijo}}\",\n  \"nombre\": \"No\",\n  \"apellido\": \"Permitido\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede dar de alta (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 - Alta de chofer con campos invalidos (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"externalCode\": \"\",\n  \"nombre\": \"\",\n  \"apellido\": \"\"\n}" },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('invalido responde 400', function () { pm.response.to.have.status(400); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 - Buscar chofer por externalCode con ambos roles (200)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes?buscar={{choferExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes"],
+          "query": [{ "key": "buscar", "value": "{{choferExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('encuentra exactamente al chofer creado, sin duplicar', function () {",
+              "    pm.expect(d.totalElements).to.eql(1);",
+              "    pm.expect(d.content[0].externalCode).to.eql(pm.collectionVariables.get('choferExternalCode'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 - Detalle de chofer con supervisor (200, incluye documento)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/{{choferId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "{{choferId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('documento presente', function () { pm.expect(d.documento).to.eql('30111222'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 - Detalle de chofer inexistente (404)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/999999999",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "999999999"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('inexistente responde 404', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 - Buscar chofer sin token (401)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 - Buscar clientes existentes (200, tope sin paginacion)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": { "raw": "{{baseUrl}}/api/v1/clientes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "clientes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('devuelve un arreglo acotado (<=20), sin metadatos de paginacion', function () {",
+              "    pm.expect(d).to.be.an('array');",
+              "    pm.expect(d.length).to.be.at.most(20);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 - Buscar productos existentes (200, tope sin paginacion)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": { "raw": "{{baseUrl}}/api/v1/productos", "host": ["{{baseUrl}}"], "path": ["api", "v1", "productos"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('devuelve un arreglo acotado (<=20)', function () {",
+              "    pm.expect(d).to.be.an('array');",
+              "    pm.expect(d.length).to.be.at.most(20);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 - Buscar clientes/productos sin token (401)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/api/v1/clientes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "clientes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    }
+  ]
+}

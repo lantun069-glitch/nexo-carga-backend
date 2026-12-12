@@ -1,0 +1,1040 @@
+{
+  "info": {
+    "name": "Nexo Carga — 02 Casos puntuales",
+    "description": "Demuestra comportamientos concretos del sistema sin correr el circuito completo: cada carpeta prepara sus propios datos (no depende de otra colección ni de otra carpeta) y no modifica ninguna orden existente del usuario. Un error esperado (401/403/409/400 donde corresponde) cuenta como caso EXITOSO: el test verifica que el sistema responda exactamente así, no que todo sea 200. Correr con Send, carpeta por carpeta, o con Run sobre toda la colección (cada carpeta es autónoma). Entorno: 'Nexo Carga — Local'.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "function requerida(nombre) {",
+          "    var valor = pm.variables.get(nombre);",
+          "    if (valor === undefined || valor === null || valor === '') {",
+          "        throw new Error('Falta la variable \"' + nombre + '\". Completá el entorno \"Nexo Carga — Local\" antes de continuar.');",
+          "    }",
+          "}",
+          "requerida('baseUrl');"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Acceso y permisos",
+      "item": [
+        {
+          "name": "Credenciales incorrectas",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "contraseña-a-proposito-incorrecta", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] },
+            "description": "Demuestra: el login rechaza una contraseña incorrecta con un mensaje genérico (nunca revela si el usuario existe). Resultado esperado: 401, \"Usuario o contraseña incorrectos.\"."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401, mensaje generico (no revela si el usuario existe)', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.json().message).to.eql('Usuario o contraseña incorrectos.');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Solicitud sin token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] },
+            "description": "Demuestra: un endpoint protegido rechaza una solicitud sin header Authorization. Resultado esperado: 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": ["pm.test('401 sin token', function () { pm.response.to.have.status(401); });"] }
+            }
+          ]
+        },
+        {
+          "name": "Acción no permitida para el rol (operador crea un camión)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtTokenOperador}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"externalCode\": \"NOPERMITIDO\",\n  \"patente\": \"NOP001\",\n  \"capacidadKg\": 1000\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] },
+            "description": "Demuestra: dar de alta un camión es exclusivo de ROLE_SUPERVISOR; un operador autenticado lo recibe igual pero con 403, no con 401. Hace login de operador en el pre-request (no toca jwtToken de supervisor, usa una variable de colección aparte)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function requerida(nombre) {",
+                  "    var valor = pm.variables.get(nombre);",
+                  "    if (!valor) throw new Error('Falta la variable \"' + nombre + '\" del entorno.');",
+                  "}",
+                  "requerida('operadorUsername'); requerida('operadorPassword');",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/login',",
+                  "    method: 'POST',",
+                  "    header: {'Content-Type': 'application/x-www-form-urlencoded'},",
+                  "    body: {mode: 'urlencoded', urlencoded: [",
+                  "        {key: 'username', value: pm.variables.get('operadorUsername')},",
+                  "        {key: 'password', value: pm.variables.get('operadorPassword')}",
+                  "    ]}",
+                  "}, function (err, res) {",
+                  "    if (err || res.code !== 200) { throw new Error('No se pudo iniciar sesión como operador para este caso.'); }",
+                  "    pm.collectionVariables.set('jwtTokenOperador', res.text());",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403, autenticado pero sin el rol necesario', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Validaciones de formularios y API",
+      "item": [
+        {
+          "name": "0 - Login supervisor (para esta carpeta)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('jwtToken', pm.response.text()); }",
+                  "else { pm.collectionVariables.set('jwtToken', ''); throw new Error('Login fallo, revisar credenciales del entorno.'); }",
+                  "pm.collectionVariables.set('sufijoCaso', 'VAL-' + (Date.now() % 1000000));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Campo obligatorio ausente (alta de camión sin patente)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"externalCode\": \"{{sufijoCaso}}-SINPATENTE\",\n  \"capacidadKg\": 1000\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] },
+            "description": "Demuestra: falta 'patente' (obligatoria). Resultado esperado: 400, con un error de campo en español, legible, sin el nombre técnico en inglés."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var body = pm.response.json();",
+                  "pm.test('400 con error de campo legible para \"patente\"', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    var error = body.errores.find(function (e) { return e.campo === 'patente'; });",
+                  "    pm.expect(error).to.not.be.undefined;",
+                  "    pm.expect(error.etiqueta).to.eql('Patente');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Precisión decimal excedida (capacidad con más de 3 decimales)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalCode\": \"{{sufijoCaso}}-DECIMALES\",\n  \"patente\": \"{{sufijoCaso}}D\",\n  \"capacidadKg\": 100.12345\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] },
+            "description": "Demuestra: capacidadKg admite hasta 3 decimales; 5 decimales se rechaza. Resultado esperado: 400, con el límite real (12 enteros, 3 decimales) explicado en español."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var body = pm.response.json();",
+                  "pm.test('400 por exceso de decimales, con el limite explicado', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    var error = body.errores.find(function (e) { return e.campo === 'capacidadKg'; });",
+                  "    pm.expect(error.mensaje).to.contain('3 decimales');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicado: registrar el mismo código externo dos veces",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"externalCode\": \"{{sufijoCaso}}-DUP\",\n  \"patente\": \"{{sufijoCaso}}X\",\n  \"capacidadKg\": 1000\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] },
+            "description": "Primer alta: debe quedar en 201. El siguiente request repite el mismo externalCode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": ["pm.test('primer alta OK (201)', function () { pm.response.to.have.status(201); });"] }
+            }
+          ]
+        },
+        {
+          "name": "Duplicado: repetir el mismo código externo",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"externalCode\": \"{{sufijoCaso}}-DUP\",\n  \"patente\": \"{{sufijoCaso}}Y\",\n  \"capacidadKg\": 2000\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] },
+            "description": "Demuestra: externalCode es la identidad real de un camión; repetirlo en una alta independiente se rechaza (no actualiza el existente). Resultado esperado: 409."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('409, no se sobrescribe el camion existente', function () { pm.response.to.have.status(409); });"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0b - Preparar orden con tara (para el caso de rango)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderNumber\": {{ordenCasoRango}},\n  \"fechaCargaPrevista\": \"2026-12-12T08:00:00\",\n  \"presetKg\": 100,\n  \"camion\": {\"externalCode\": \"{{sufijoCaso}}-CAM2\", \"patente\": \"{{sufijoCaso}}2\", \"capacidadKg\": 5000},\n  \"chofer\": {\"externalCode\": \"{{sufijoCaso}}-CHO2\", \"nombre\": \"Caso\", \"apellido\": \"Rango\"},\n  \"cliente\": {\"externalCode\": \"{{sufijoCaso}}-CLI2\", \"razonSocial\": \"Cliente Caso Rango\"},\n  \"producto\": {\"externalCode\": \"{{sufijoCaso}}-PRO2\", \"nombre\": \"Producto Caso Rango\"}\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] },
+            "description": "Orden propia de este caso, con tara, para probar el rango válido de la clave de activación."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('ordenCasoRango', String(500000000 + (Date.now() % 1000000)));"] }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('orden creada (201)', function () { pm.response.to.have.status(201); });",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/orders/' + pm.collectionVariables.get('ordenCasoRango') + '/tara',",
+                  "    method: 'POST',",
+                  "    header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pm.collectionVariables.get('jwtToken')},",
+                  "    body: {mode: 'raw', raw: JSON.stringify({taraKg: 1000})}",
+                  "}, function (err, res) {",
+                  "    if (err || res.code !== 200) throw new Error('No se pudo registrar la tara de preparación.');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Valor fuera de límites (clave de activación = 5)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"clave\": 5\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenCasoRango}}/activacion",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenCasoRango}}", "activacion"]
+            },
+            "description": "Demuestra: la clave de activación debe estar entre 10000 y 99999 (Bean Validation, no la regla de negocio de \"clave incorrecta\"). Resultado esperado: 400, con el rango explicado en español."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var body = pm.response.json();",
+                  "pm.test('400 por rango, no 404/409', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(body.message).to.contain('10000');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reglas de la orden",
+      "item": [
+        {
+          "name": "0 - Login y preparar dos órdenes propias",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] },
+            "description": "Login + preparación de datos encadenada en el test (vía pm.sendRequest): orden A queda con tara pero SIN activar; orden B queda activada pero SIN lecturas. Ninguna de las dos se toca desde otra carpeta/colección."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) throw new Error('Login fallo, revisar credenciales del entorno.');",
+                  "var token = pm.response.text();",
+                  "pm.collectionVariables.set('jwtToken', token);",
+                  "var sufijo = 'REG-' + (Date.now() % 1000000);",
+                  "var ordenA = String(600000000 + (Date.now() % 1000000));",
+                  "var ordenB = String(650000000 + (Date.now() % 1000000));",
+                  "pm.collectionVariables.set('ordenA', ordenA);",
+                  "pm.collectionVariables.set('ordenB', ordenB);",
+                  "",
+                  "function crear(numero, cb) {",
+                  "    pm.sendRequest({",
+                  "        url: pm.variables.get('baseUrl') + '/api/v1/orders', method: 'POST',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "        body: {mode: 'raw', raw: JSON.stringify({",
+                  "            orderNumber: Number(numero), fechaCargaPrevista: '2026-12-12T08:00:00', presetKg: 100,",
+                  "            camion: {externalCode: sufijo + '-CAM-' + numero, patente: sufijo + numero, capacidadKg: 5000},",
+                  "            chofer: {externalCode: sufijo + '-CHO-' + numero, nombre: 'Reglas', apellido: 'Orden'},",
+                  "            cliente: {externalCode: sufijo + '-CLI-' + numero, razonSocial: 'Cliente Reglas Orden'},",
+                  "            producto: {externalCode: sufijo + '-PRO-' + numero, nombre: 'Producto Reglas Orden'}",
+                  "        })}",
+                  "    }, function (err, res) {",
+                  "        if (err || res.code !== 201) throw new Error('No se pudo crear la orden ' + numero + ' de preparacion.');",
+                  "        pm.sendRequest({",
+                  "            url: pm.variables.get('baseUrl') + '/api/v1/orders/' + numero + '/tara', method: 'POST',",
+                  "            header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "            body: {mode: 'raw', raw: JSON.stringify({taraKg: 1000})}",
+                  "        }, function (err2, res2) {",
+                  "            if (err2 || res2.code !== 200) throw new Error('No se pudo registrar la tara de la orden ' + numero + '.');",
+                  "            cb(res2.json().claveActivacion);",
+                  "        });",
+                  "    });",
+                  "}",
+                  "crear(ordenA, function () { /* orden A: solo tara, sin activar - a proposito */ });",
+                  "crear(ordenB, function (claveB) {",
+                  "    pm.sendRequest({",
+                  "        url: pm.variables.get('baseUrl') + '/api/v1/orders/' + ordenB + '/activacion', method: 'POST',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "        body: {mode: 'raw', raw: JSON.stringify({clave: claveB})}",
+                  "    }, function (err3, res3) {",
+                  "        if (err3 || res3.code !== 200) throw new Error('No se pudo activar la orden B de preparacion.');",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lectura antes de activar (orden A)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 10,\n  \"densidad\": 0.5,\n  \"temperaturaC\": 20,\n  \"caudalKgH\": 100\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/orders/{{ordenA}}/lecturas", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders", "{{ordenA}}", "lecturas"] },
+            "description": "Demuestra: una orden con tara pero sin activación todavía rechaza lecturas. Resultado esperado: 409."
+          },
+          "event": {
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('409, orden no activada', function () { pm.response.to.have.status(409); });"] }
+          }
+        },
+        {
+          "name": "Cerrar sin ninguna lectura aceptada (orden B)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/orders/{{ordenB}}/cierre", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders", "{{ordenB}}", "cierre"] },
+            "description": "Demuestra: activada no alcanza para cerrar, hace falta al menos una lectura aceptada. Resultado esperado: 409. No cambia el estado de la orden B (sigue activada, se puede seguir usando)."
+          },
+          "event": {
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('409, sin lecturas aceptadas', function () { pm.response.to.have.status(409); });"] }
+          }
+        },
+        {
+          "name": "Pesaje final antes del cierre (orden B)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"pesoBrutoKg\": 1100\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1/orders/{{ordenB}}/pesaje-final", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders", "{{ordenB}}", "pesaje-final"] },
+            "description": "Demuestra: el pesaje final exige que la orden ya esté cerrada (estado 3); en estado 2 se rechaza. Resultado esperado: 409."
+          },
+          "event": {
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('409, orden todavia en estado 2', function () { pm.response.to.have.status(409); });"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mediciones descartadas",
+      "item": [
+        {
+          "name": "0 - Login y preparar una orden activada",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) throw new Error('Login fallo, revisar credenciales del entorno.');",
+                  "var token = pm.response.text();",
+                  "pm.collectionVariables.set('jwtToken', token);",
+                  "var sufijo = 'DESC-' + (Date.now() % 1000000);",
+                  "var orden = String(700000000 + (Date.now() % 1000000));",
+                  "pm.collectionVariables.set('ordenDescarte', orden);",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/orders', method: 'POST',",
+                  "    header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "    body: {mode: 'raw', raw: JSON.stringify({",
+                  "        orderNumber: Number(orden), fechaCargaPrevista: '2026-12-12T08:00:00', presetKg: 1000,",
+                  "        camion: {externalCode: sufijo + '-CAM', patente: sufijo, capacidadKg: 5000},",
+                  "        chofer: {externalCode: sufijo + '-CHO', nombre: 'Descarte', apellido: 'Lecturas'},",
+                  "        cliente: {externalCode: sufijo + '-CLI', razonSocial: 'Cliente Descarte'},",
+                  "        producto: {externalCode: sufijo + '-PRO', nombre: 'Producto Descarte'}",
+                  "    })}",
+                  "}, function (err, res) {",
+                  "    if (err || res.code !== 201) throw new Error('No se pudo crear la orden de preparacion.');",
+                  "    pm.sendRequest({",
+                  "        url: pm.variables.get('baseUrl') + '/api/v1/orders/' + orden + '/tara', method: 'POST',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "        body: {mode: 'raw', raw: JSON.stringify({taraKg: 1000})}",
+                  "    }, function (err2, res2) {",
+                  "        if (err2 || res2.code !== 200) throw new Error('No se pudo registrar la tara de preparacion.');",
+                  "        pm.sendRequest({",
+                  "            url: pm.variables.get('baseUrl') + '/api/v1/orders/' + orden + '/activacion', method: 'POST',",
+                  "            header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "            body: {mode: 'raw', raw: JSON.stringify({clave: res2.json().claveActivacion})}",
+                  "        }, function (err3, res3) {",
+                  "            if (err3 || res3.code !== 200) throw new Error('No se pudo activar la orden de preparacion.');",
+                  "        });",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Caudal no positivo (se descarta)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 100,\n  \"densidad\": 0.5,\n  \"temperaturaC\": 20,\n  \"caudalKgH\": 0\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenDescarte}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenDescarte}}", "lecturas"]
+            },
+            "description": "Resultado esperado: HTTP 200 (no es un error) con aceptada=false y motivoDescarte=\"caudal_no_positivo\"; el snapshot de la orden no cambia (sigue en null)."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('descartada por caudal no positivo, snapshot sin cambios', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(body.aceptada).to.eql(false);",
+                "    pm.expect(body.motivoDescarte).to.eql('caudal_no_positivo');",
+                "    pm.expect(body.masaAcumuladaKg).to.be.null;",
+                "});"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Masa no positiva (se descarta)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 0,\n  \"densidad\": 0.5,\n  \"temperaturaC\": 20,\n  \"caudalKgH\": 100\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenDescarte}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenDescarte}}", "lecturas"]
+            },
+            "description": "Resultado esperado: 200, aceptada=false, motivoDescarte=\"masa_no_positiva\"."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('descartada por masa no positiva', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(body.aceptada).to.eql(false);",
+                "    pm.expect(body.motivoDescarte).to.eql('masa_no_positiva');",
+                "});"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lectura válida (establece la base en 100 kg)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 100,\n  \"densidad\": 0.5,\n  \"temperaturaC\": 20,\n  \"caudalKgH\": 100\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenDescarte}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenDescarte}}", "lecturas"]
+            },
+            "description": "Necesaria para poder demostrar \"masa decreciente\" en el siguiente request: establece 100 kg como última masa aceptada."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('aceptada, snapshot en 100 kg', function () { pm.response.to.have.status(200); pm.expect(body.aceptada).to.eql(true); });"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Masa decreciente (se descarta, el snapshot no retrocede)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 50,\n  \"densidad\": 0.5,\n  \"temperaturaC\": 20,\n  \"caudalKgH\": 100\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenDescarte}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenDescarte}}", "lecturas"]
+            },
+            "description": "50 kg es menor que los 100 kg ya aceptados. Resultado esperado: 200, aceptada=false, motivoDescarte=\"masa_decreciente\", y el snapshot que devuelve la respuesta sigue mostrando 100 kg (el dato que hay que conservar no cambió)."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('descartada por masa decreciente, snapshot conserva 100 kg', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(body.aceptada).to.eql(false);",
+                "    pm.expect(body.motivoDescarte).to.eql('masa_decreciente');",
+                "    pm.expect(Number(body.masaAcumuladaKg)).to.eql(100);",
+                "});"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Alarmas",
+      "item": [
+        {
+          "name": "0 - Login y preparar una orden activada",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) throw new Error('Login fallo, revisar credenciales del entorno.');",
+                  "var token = pm.response.text();",
+                  "pm.collectionVariables.set('jwtToken', token);",
+                  "var sufijo = 'ALA-' + (Date.now() % 1000000);",
+                  "var orden = String(800000000 + (Date.now() % 1000000));",
+                  "pm.collectionVariables.set('ordenAlarma', orden);",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/orders', method: 'POST',",
+                  "    header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "    body: {mode: 'raw', raw: JSON.stringify({",
+                  "        orderNumber: Number(orden), fechaCargaPrevista: '2026-12-12T08:00:00', presetKg: 1000,",
+                  "        camion: {externalCode: sufijo + '-CAM', patente: sufijo, capacidadKg: 5000},",
+                  "        chofer: {externalCode: sufijo + '-CHO', nombre: 'Alarmas', apellido: 'Caso'},",
+                  "        cliente: {externalCode: sufijo + '-CLI', razonSocial: 'Cliente Alarmas'},",
+                  "        producto: {externalCode: sufijo + '-PRO', nombre: 'Producto Alarmas'}",
+                  "    })}",
+                  "}, function (err, res) {",
+                  "    if (err || res.code !== 201) throw new Error('No se pudo crear la orden de preparacion.');",
+                  "    pm.sendRequest({",
+                  "        url: pm.variables.get('baseUrl') + '/api/v1/orders/' + orden + '/tara', method: 'POST',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "        body: {mode: 'raw', raw: JSON.stringify({taraKg: 1000})}",
+                  "    }, function (err2, res2) {",
+                  "        if (err2 || res2.code !== 200) throw new Error('No se pudo registrar la tara de preparacion.');",
+                  "        pm.sendRequest({",
+                  "            url: pm.variables.get('baseUrl') + '/api/v1/orders/' + orden + '/activacion', method: 'POST',",
+                  "            header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "            body: {mode: 'raw', raw: JSON.stringify({clave: res2.json().claveActivacion})}",
+                  "        }, function (err3, res3) {",
+                  "            if (err3 || res3.code !== 200) throw new Error('No se pudo activar la orden de preparacion.');",
+                  "        });",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0b - Consultar/crear configuración de alarmas (sin pisar una existente)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/alarmas/configuracion", "host": ["{{baseUrl}}"], "path": ["api", "v1", "alarmas", "configuracion"] },
+            "description": "Si ya existe una configuración, se usa tal cual (nunca se sobrescribe). Si no existe, este mismo request la crea con un PUT en el test."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    pm.collectionVariables.set('umbralVigente', String(pm.response.json().umbralTemperaturaC));",
+                  "} else if (pm.response.code === 404) {",
+                  "    pm.sendRequest({",
+                  "        url: pm.variables.get('baseUrl') + '/api/v1/alarmas/configuracion', method: 'PUT',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pm.collectionVariables.get('jwtToken')},",
+                  "        body: {mode: 'raw', raw: JSON.stringify({umbralTemperaturaC: 33.0, destinatarios: 'alertas-demo@example.invalid'})}",
+                  "    }, function (err, res) {",
+                  "        if (err || res.code !== 200) throw new Error('No se pudo crear la configuracion de alarmas de prueba.');",
+                  "        pm.collectionVariables.set('umbralVigente', String(res.json().umbralTemperaturaC));",
+                  "    });",
+                  "} else {",
+                  "    throw new Error('Respuesta inesperada al consultar la configuracion: ' + pm.response.code);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Temperatura que NO supera el umbral (sin alarma)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 100,\n  \"densidad\": 0.5,\n  \"temperaturaC\": {{temperaturaSegura}},\n  \"caudalKgH\": 100\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenAlarma}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenAlarma}}", "lecturas"]
+            },
+            "description": "temperaturaSegura = umbral real menos 5 (nunca dispara, sea cual sea el umbral configurado)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('temperaturaSegura', (Number(pm.collectionVariables.get('umbralVigente')) - 5).toFixed(2));"] }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('lectura aceptada', function () { pm.expect(pm.response.json().aceptada).to.eql(true); });",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/orders/' + pm.collectionVariables.get('ordenAlarma') + '/alarmas',",
+                  "    method: 'GET', header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('jwtToken')}",
+                  "}, function (err, res) {",
+                  "    pm.test('sin alarmas pendientes todavia', function () {",
+                  "        pm.expect(res.json().filter(function (a) { return !a.aceptada; }).length).to.eql(0);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Temperatura que SÍ supera el umbral (genera alarma)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"masaAcumuladaKg\": 200,\n  \"densidad\": 0.5,\n  \"temperaturaC\": {{temperaturaConAlarma}},\n  \"caudalKgH\": 100\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenAlarma}}/lecturas",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenAlarma}}", "lecturas"]
+            },
+            "description": "temperaturaConAlarma = umbral real más 2 (dispara seguro, sea cual sea el umbral)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('temperaturaConAlarma', (Number(pm.collectionVariables.get('umbralVigente')) + 2).toFixed(2));"] }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('lectura aceptada', function () { pm.expect(pm.response.json().aceptada).to.eql(true); });",
+                  "pm.sendRequest({",
+                  "    url: pm.variables.get('baseUrl') + '/api/v1/orders/' + pm.collectionVariables.get('ordenAlarma') + '/alarmas',",
+                  "    method: 'GET', header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('jwtToken')}",
+                  "}, function (err, res) {",
+                  "    var pendiente = res.json().find(function (a) { return !a.aceptada; });",
+                  "    pm.test('alarma pendiente generada', function () { pm.expect(pendiente).to.not.be.undefined; });",
+                  "    if (pendiente) pm.collectionVariables.set('idAlarmaCaso', String(pendiente.id));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Aceptar la alarma",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"observacion\": \"Aceptada en el caso puntual de alarmas.\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenAlarma}}/alarmas/{{idAlarmaCaso}}/aceptacion",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenAlarma}}", "alarmas", "{{idAlarmaCaso}}", "aceptacion"]
+            }
+          },
+          "event": {
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('aceptada', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().aceptada).to.eql(true); });"] }
+          }
+        },
+        {
+          "name": "Aceptación repetida (ya estaba aceptada)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"observacion\": \"Segundo intento, debe rechazarse.\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{ordenAlarma}}/alarmas/{{idAlarmaCaso}}/aceptacion",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{ordenAlarma}}", "alarmas", "{{idAlarmaCaso}}", "aceptacion"]
+            },
+            "description": "Demuestra: una alarma ya aceptada no se puede volver a aceptar. Resultado esperado: 409."
+          },
+          "event": {
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('409, ya estaba aceptada', function () { pm.response.to.have.status(409); });"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historial y búsquedas",
+      "item": [
+        {
+          "name": "0 - Login y finalizar una orden propia",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] },
+            "description": "Crea, activa, carga y finaliza una orden propia con un nombre de producto único, para poder buscarla sin depender de datos que ya existan en la base."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) throw new Error('Login fallo, revisar credenciales del entorno.');",
+                  "var token = pm.response.text();",
+                  "pm.collectionVariables.set('jwtToken', token);",
+                  "var sufijo = 'HIST-' + (Date.now() % 1000000);",
+                  "var orden = String(900000000 + (Date.now() % 1000000));",
+                  "var producto = 'Producto Caso Historial ' + sufijo;",
+                  "pm.collectionVariables.set('ordenHistorial', orden);",
+                  "pm.collectionVariables.set('productoHistorial', producto);",
+                  "function post(url, body, cb) {",
+                  "    pm.sendRequest({url: pm.variables.get('baseUrl') + url, method: 'POST',",
+                  "        header: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},",
+                  "        body: {mode: 'raw', raw: JSON.stringify(body || {})}}, cb);",
+                  "}",
+                  "post('/api/v1/orders', {",
+                  "    orderNumber: Number(orden), fechaCargaPrevista: '2026-12-12T08:00:00', presetKg: 10,",
+                  "    camion: {externalCode: sufijo + '-CAM', patente: sufijo, capacidadKg: 5000},",
+                  "    chofer: {externalCode: sufijo + '-CHO', nombre: 'Historial', apellido: 'Busqueda'},",
+                  "    cliente: {externalCode: sufijo + '-CLI', razonSocial: 'Cliente Historial'},",
+                  "    producto: {externalCode: sufijo + '-PRO', nombre: producto}",
+                  "}, function (err, res) {",
+                  "    if (err || res.code !== 201) throw new Error('No se pudo crear la orden de preparacion.');",
+                  "    post('/api/v1/orders/' + orden + '/tara', {taraKg: 1000}, function (err2, res2) {",
+                  "        if (err2 || res2.code !== 200) throw new Error('No se pudo registrar la tara.');",
+                  "        var clave = res2.json().claveActivacion;",
+                  "        post('/api/v1/orders/' + orden + '/activacion', {clave: clave}, function (err3, res3) {",
+                  "            if (err3 || res3.code !== 200) throw new Error('No se pudo activar.');",
+                  "            post('/api/v1/orders/' + orden + '/lecturas', {masaAcumuladaKg: 10, densidad: 0.5, temperaturaC: 20, caudalKgH: 100}, function (err4, res4) {",
+                  "                if (err4 || !res4.json().aceptada) throw new Error('La lectura de preparacion no fue aceptada.');",
+                  "                post('/api/v1/orders/' + orden + '/cierre', null, function (err5, res5) {",
+                  "                    if (err5 || res5.code !== 200) throw new Error('No se pudo cerrar.');",
+                  "                    post('/api/v1/orders/' + orden + '/pesaje-final', {pesoBrutoKg: 1020}, function (err6, res6) {",
+                  "                        if (err6 || res6.code !== 200) throw new Error('No se pudo registrar el pesaje final.');",
+                  "                    });",
+                  "                });",
+                  "            });",
+                  "        });",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buscar por nombre de producto",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders?estados=4&buscar={{productoHistorial}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"],
+              "query": [
+                { "key": "estados", "value": "4" },
+                { "key": "buscar", "value": "{{productoHistorial}}" }
+              ]
+            },
+            "description": "Demuestra la búsqueda por producto en el Historial (coincidencia parcial, sin distinguir mayúsculas/minúsculas)."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('encuentra la orden por su producto', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(body.totalElements).to.be.at.least(1);",
+                "    pm.expect(body.content.some(function (o) { return o.orderNumber === Number(pm.collectionVariables.get('ordenHistorial')); })).to.eql(true);",
+                "});"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filtrar por rango de fecha de finalización (hoy)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders?estados=4&finalizadaDesde={{hoy}}&finalizadaHasta={{hoy}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"],
+              "query": [
+                { "key": "estados", "value": "4" },
+                { "key": "finalizadaDesde", "value": "{{hoy}}" },
+                { "key": "finalizadaHasta", "value": "{{hoy}}" }
+              ]
+            },
+            "description": "La orden de este caso se finalizó hoy mismo: debe aparecer dentro del rango [hoy, hoy]."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('hoy', new Date().toISOString().slice(0, 10));"] }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var body = pm.response.json();",
+                  "pm.test('incluye la orden finalizada hoy', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(body.content.some(function (o) { return o.orderNumber === Number(pm.collectionVariables.get('ordenHistorial')); })).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Paginación (una orden por página)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders?estados=4&size=1&page=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"],
+              "query": [
+                { "key": "estados", "value": "4" },
+                { "key": "size", "value": "1" },
+                { "key": "page", "value": "0" }
+              ]
+            },
+            "description": "Demuestra que el tamaño de página se respeta y que totalPages refleja el conjunto completo, no solo esta página."
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "var body = pm.response.json();",
+                "pm.test('una sola fila por pagina, totalPages coherente', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(body.content.length).to.be.at.most(1);",
+                "    pm.expect(body.totalPages).to.be.at.least(1);",
+                "});"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "jwtToken", "value": "", "type": "string" },
+    { "key": "jwtTokenOperador", "value": "", "type": "string" },
+    { "key": "sufijoCaso", "value": "", "type": "string" },
+    { "key": "ordenCasoRango", "value": "", "type": "string" },
+    { "key": "ordenA", "value": "", "type": "string" },
+    { "key": "ordenB", "value": "", "type": "string" },
+    { "key": "ordenDescarte", "value": "", "type": "string" },
+    { "key": "ordenAlarma", "value": "", "type": "string" },
+    { "key": "umbralVigente", "value": "", "type": "string" },
+    { "key": "temperaturaSegura", "value": "", "type": "string" },
+    { "key": "temperaturaConAlarma", "value": "", "type": "string" },
+    { "key": "idAlarmaCaso", "value": "", "type": "string" },
+    { "key": "ordenHistorial", "value": "", "type": "string" },
+    { "key": "productoHistorial", "value": "", "type": "string" },
+    { "key": "hoy", "value": "", "type": "string" }
+  ]
+}

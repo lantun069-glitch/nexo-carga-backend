@@ -1,0 +1,25 @@
+/.metadata/
+
+# Local assistant files
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Local environment files (real secrets live here, never commit them)
+.env
+.env.*
+!.env.example
+
+# Local Graphify output (generated graph/report, not published)
+graphify-out/
+
+# Entornos locales de Postman con credenciales reales (real secrets live here, never commit them).
+# Recursivo (**): desde la reorganizacion de postman/ en regresion/ y
+# evidencia/, el patron anterior (sin **) solo cubria la raiz de
+# postman/ y dejaba de ignorar los entornos reales dentro de esas
+# subcarpetas.
+postman/**/*.postman_environment.json
+!postman/**/*.postman_environment.example.json
+
+# Salida generada al correr el receptor SMTP de pruebas (TP28/TP29, F6)
+tools/smtp-received.log

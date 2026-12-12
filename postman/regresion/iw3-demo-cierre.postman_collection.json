@@ -1,0 +1,166 @@
+{
+	"info": {
+		"name": "iw3 - Demo final: cierre, pesaje final y conciliacion",
+		"description": "Ultimo tramo del circuito sobre la orden de demo: cierre (2->3), pesaje final (3->4, devuelve la conciliacion) y consulta posterior de esa misma conciliacion por GET, verificando que ambas respuestas coincidan.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "01 - Cierre de la orden de demo",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/cierre",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"cierre"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('cierre responde 200', function () { pm.response.to.have.status(200); });",
+							"pm.test('la orden queda en estado 3', function () { pm.expect(pm.response.json().estado).to.eql(3); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "02 - Pesaje final de la orden de demo",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/pesaje-final",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"pesaje-final"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"pesoBrutoKg\": 20080.0\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('pesaje final responde 200', function () { pm.response.to.have.status(200); });",
+							"var c = pm.response.json();",
+							"pm.test('neto = bruto - tara', function () { pm.expect(Number(c.netoKg)).to.be.closeTo(20080 - 5000, 0.001); });",
+							"pm.collectionVariables.set('conciliacionPesajeFinal', JSON.stringify(c));"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "03 - Conciliacion por GET (debe coincidir con la del pesaje final)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/conciliacion",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"conciliacion"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('conciliacion responde 200', function () { pm.response.to.have.status(200); });",
+							"var porGet = pm.response.json();",
+							"var dePesajeFinal = JSON.parse(pm.collectionVariables.get('conciliacionPesajeFinal'));",
+							"pm.test('coincide con la conciliacion devuelta por el pesaje final', function () {",
+							"    pm.expect(porGet.netoKg).to.eql(dePesajeFinal.netoKg);",
+							"    pm.expect(porGet.diferenciaKg).to.eql(dePesajeFinal.diferenciaKg);",
+							"});"
+						]
+					}
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080"
+		},
+		{
+			"key": "orderNumber",
+			"value": ""
+		},
+		{
+			"key": "tokenSupervisor",
+			"value": ""
+		},
+		{
+			"key": "conciliacionPesajeFinal",
+			"value": ""
+		}
+	]
+}

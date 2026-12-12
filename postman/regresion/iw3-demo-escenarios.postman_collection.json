@@ -1,0 +1,387 @@
+{
+	"info": {
+		"name": "iw3 - Demo final: escenarios de lectura descartada y de alarma",
+		"description": "Dos casos puntuales sobre la misma orden ya en estado 2 con telemetria previa: una lectura con masa menor a la ultima aceptada (debe descartarse, no es un error) y una lectura con temperatura por encima del umbral configurado (debe disparar una alarma real, visible en GET .../alarmas y con su correo en el receptor SMTP local).",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "00 - Umbral efectivo de alarmas (temperatura para superarlo, no un valor fijo)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/alarmas/configuracion",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"alarmas",
+						"configuracion"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// La preparacion de la demo ya garantiza que exista una fila",
+							"// (crea una si faltaba, sin pisar la de una instalacion real) -",
+							"// esta request toma el umbral EFECTIVO, el que sea, en vez de",
+							"// presuponer 33 grados: una instalacion ya configurada con otro",
+							"// valor no debe hacer que este escenario deje de disparar la alarma.",
+							"pm.test('hay una configuracion de alarmas para leer (200)', function () {",
+							"    pm.response.to.have.status(200);",
+							"});",
+							"var config = pm.response.json();",
+							"var umbral = Number(config.umbralTemperaturaC);",
+							"pm.test('el umbral leido es un numero valido', function () {",
+							"    pm.expect(umbral).to.be.a('number');",
+							"    pm.expect(isNaN(umbral)).to.eql(false);",
+							"});",
+							"pm.collectionVariables.set('umbralEfectivo', umbral);",
+							"pm.collectionVariables.set('temperaturaParaAlarma', umbral + 10);"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "01 - La orden de demo aparece en el listado filtrado por estado 2 (recorre toda la paginacion)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders?estado=2&size=50&page={{paginaBusquedaListado}}",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders"
+					],
+					"query": [
+						{
+							"key": "estado",
+							"value": "2"
+						},
+						{
+							"key": "size",
+							"value": "50"
+						},
+						{
+							"key": "page",
+							"value": "{{paginaBusquedaListado}}"
+						}
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"if (!pm.collectionVariables.get('paginaBusquedaListado')) {",
+							"    pm.collectionVariables.set('paginaBusquedaListado', '0');",
+							"}"
+						]
+					}
+				},
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('el listado responde 200', function () { pm.response.to.have.status(200); });",
+							"var body = pm.response.json();",
+							"var orderNumber = Number(pm.variables.get('orderNumber'));",
+							"var encontrada = (body.content || []).find(function (o) { return o.orderNumber === orderNumber; });",
+							"var pagina = Number(pm.collectionVariables.get('paginaBusquedaListado'));",
+							"var totalPages = Number(body.totalPages);",
+							"",
+							"if (encontrada) {",
+							"    pm.test('la orden de demo aparece en el listado paginado (pagina ' + pagina + ' de ' + totalPages + ')', function () {",
+							"        pm.expect(encontrada).to.not.be.undefined;",
+							"    });",
+							"    pm.collectionVariables.unset('paginaBusquedaListado');",
+							"} else if (pagina + 1 < totalPages) {",
+							"    // Todavia no aparecio y quedan paginas: se repite esta misma",
+							"    // request con la pagina siguiente, en vez de asumir que entra",
+							"    // en una sola pagina de tamano fijo.",
+							"    pm.collectionVariables.set('paginaBusquedaListado', String(pagina + 1));",
+							"    pm.execution.setNextRequest('01 - La orden de demo aparece en el listado filtrado por estado 2 (recorre toda la paginacion)');",
+							"} else {",
+							"    // Se recorrieron todas las paginas (totalPages) y no aparecio:",
+							"    // falla explicitamente, no se asume ningun valor.",
+							"    pm.test('la orden de demo aparece en el listado paginado (recorridas ' + totalPages + ' paginas)', function () {",
+							"        pm.expect(encontrada, 'no se encontro orderNumber=' + orderNumber + ' tras recorrer ' + totalPages + ' paginas de estado=2').to.not.be.undefined;",
+							"    });",
+							"    pm.collectionVariables.unset('paginaBusquedaListado');",
+							"}"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "02 - Detalle de la orden exacta (snapshot real de masaAcumuladaKg antes del descarte)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('el detalle de la orden exacta responde 200', function () { pm.response.to.have.status(200); });",
+							"var body = pm.response.json();",
+							"pm.test('el detalle corresponde a la orden de esta corrida', function () {",
+							"    pm.expect(body.orderNumber).to.eql(Number(pm.variables.get('orderNumber')));",
+							"});",
+							"pm.collectionVariables.set('masaAntesDelDescarte', body.masaAcumuladaKg);"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "03 - Lectura con masa decreciente (debe descartarse)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"lecturas"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"masaAcumuladaKg\": 1,\n  \"densidad\": 0.55,\n  \"temperaturaC\": 20.0,\n  \"caudalKgH\": 400\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200 (una lectura descartada no es un error)', function () { pm.response.to.have.status(200); });",
+							"var body = pm.response.json();",
+							"pm.test('la lectura NO fue aceptada', function () { pm.expect(body.aceptada).to.eql(false); });",
+							"pm.test('el motivo es masa decreciente', function () { pm.expect(body.motivoDescarte).to.include('decrec'); });",
+							"pm.test('el snapshot no cambio', function () { pm.expect(Number(body.masaAcumuladaKg)).to.eql(Number(pm.collectionVariables.get('masaAntesDelDescarte'))); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "04 - Lectura con temperatura sobre el umbral (debe disparar alarma)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"lecturas"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"masaAcumuladaKg\": {{masaParaAlarma}},\n  \"densidad\": 0.55,\n  \"temperaturaC\": {{temperaturaParaAlarma}},\n  \"caudalKgH\": 400\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// La masa tiene que seguir siendo mayor que la ultima valida",
+							"// (si no, el backend la descarta por masa decreciente, que es",
+							"// el otro escenario, no este) - se calcula a partir de la que",
+							"// ya quedo registrada antes del intento de descarte.",
+							"var base = Number(pm.collectionVariables.get('masaAntesDelDescarte')) || 0",
+							"pm.collectionVariables.set('masaParaAlarma', base + 500)"
+						]
+					}
+				},
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+							"pm.test('la lectura fue aceptada', function () { pm.expect(pm.response.json().aceptada).to.eql(true); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "05 - Confirmar la alarma disparada",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/alarmas",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"alarmas"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+							"var alarmas = pm.response.json();",
+							"pm.test('hay al menos una alarma pendiente con la temperatura de esta corrida (' + pm.collectionVariables.get('temperaturaParaAlarma') + ' grados)', function () {",
+							"    var hay = alarmas.some(function (a) { return !a.aceptada && Number(a.temperaturaC) === Number(pm.collectionVariables.get('temperaturaParaAlarma')); });",
+							"    pm.expect(hay).to.eql(true);",
+							"});"
+						]
+					}
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080"
+		},
+		{
+			"key": "orderNumber",
+			"value": ""
+		},
+		{
+			"key": "tokenSupervisor",
+			"value": ""
+		},
+		{
+			"key": "masaParaAlarma",
+			"value": ""
+		},
+		{
+			"key": "masaAntesDelDescarte",
+			"value": ""
+		},
+		{
+			"key": "paginaBusquedaListado",
+			"value": ""
+		},
+		{
+			"key": "umbralEfectivo",
+			"value": ""
+		},
+		{
+			"key": "temperaturaParaAlarma",
+			"value": ""
+		}
+	]
+}

@@ -1,0 +1,325 @@
+{
+	"info": {
+		"name": "iw3 - Demo final: preparacion de orden (login + recepcion + tara + activacion)",
+		"description": "Primer paso de la demo del circuito completo para la exposicion. orderNumber y extSuffix se reciben por --env-var desde el script que orquesta toda la demo, para que todas las colecciones de la corrida (esta, telemetria, cierre) usen la misma orden sin depender de que Postman CLI comparta variables entre procesos separados. Requiere un usuario con ROLE_SUPERVISOR: la recepcion de ordenes es exclusiva de ese rol.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "01 - Login supervisor",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/x-www-form-urlencoded"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/login",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"login"
+					]
+				},
+				"body": {
+					"mode": "urlencoded",
+					"urlencoded": [
+						{
+							"key": "username",
+							"value": "{{supervisorUsername}}",
+							"type": "text"
+						},
+						{
+							"key": "password",
+							"value": "{{supervisorPassword}}",
+							"type": "text"
+						}
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('login responde 200', function () { pm.response.to.have.status(200); });",
+							"var token = pm.response.text();",
+							"pm.test('el cuerpo tiene forma de JWT', function () { pm.expect(token.split('.').length).to.eql(3); });",
+							"pm.collectionVariables.set('tokenSupervisor', token);"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "02 - Configuracion de alarmas (crea un umbral solo si no existe todavia)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/alarmas/configuracion",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"alarmas",
+						"configuracion"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// Solo un 404 (sin fila todavia) dispara la creacion. Un 200 (ya",
+							"// configurada) no se toca: se conserva exactamente el umbral y los",
+							"// destinatarios existentes, no corresponde pisar lo que un",
+							"// supervisor real ya haya definido. Cualquier otra respuesta (401,",
+							"// 403, error de red, 5xx) se trata como un estado desconocido: falla",
+							"// explicitamente, sin intentar crear nada, y detiene esta coleccion",
+							"// (el resto de la demo no debe seguir con las alarmas en un estado",
+							"// que no se pudo confirmar).",
+							"var codigo = pm.response.code;",
+							"",
+							"if (codigo === 200) {",
+							"    pm.test('ya hay configuracion de alarmas (200): se conserva sin modificar', function () {",
+							"        pm.expect(codigo).to.eql(200);",
+							"    });",
+							"} else if (codigo === 404) {",
+							"    pm.test('sin configuracion todavia (404): se crea una para la demo', function () {",
+							"        pm.expect(codigo).to.eql(404);",
+							"    });",
+							"    pm.sendRequest({",
+							"        url: pm.variables.get('baseUrl') + '/api/v1/alarmas/configuracion',",
+							"        method: 'PUT',",
+							"        header: {",
+							"            'Content-Type': 'application/json',",
+							"            'Authorization': 'Bearer ' + pm.collectionVariables.get('tokenSupervisor'),",
+							"        },",
+							"        body: {",
+							"            mode: 'raw',",
+							"            raw: JSON.stringify({ umbralTemperaturaC: 33.0, destinatarios: 'alertas-demo@example.invalid' }),",
+							"        },",
+							"    }, function (err, res) {",
+							"        pm.test('configuracion de alarmas creada para la demo (200), sin error de red', function () {",
+							"            pm.expect(err, 'fallo de red al intentar crear la configuracion de alarmas').to.be.null;",
+							"        });",
+							"        if (!err) {",
+							"            pm.test('la creacion de la configuracion de alarmas respondio 200', function () {",
+							"                pm.expect(res.code, 'PUT /api/v1/alarmas/configuracion no respondio 200 (codigo real: ' + res.code + ')').to.eql(200);",
+							"            });",
+							"            if (res.code !== 200) {",
+							"                pm.execution.setNextRequest(null);",
+							"            }",
+							"        } else {",
+							"            pm.execution.setNextRequest(null);",
+							"        }",
+							"    });",
+							"} else {",
+							"    pm.test('respuesta inesperada al consultar la configuracion de alarmas (codigo real: ' + codigo + ', se esperaba 200 o 404): no se crea nada y se detiene la demo', function () {",
+							"        pm.expect(codigo, 'codigo inesperado ' + codigo + ' en GET /api/v1/alarmas/configuracion - revisar permisos/token/conectividad antes de reintentar la demo').to.be.oneOf([200, 404]);",
+							"    });",
+							"    pm.execution.setNextRequest(null);",
+							"}"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "03 - Recepcion de la orden de demo",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"orderNumber\": {{orderNumber}},\n  \"fechaCargaPrevista\": \"2026-12-20T09:00:00\",\n  \"presetKg\": 20000.0,\n  \"camion\": {\n    \"externalCode\": \"CAM-DEMO-{{extSuffix}}\",\n    \"patente\": \"DEMO001\",\n    \"descripcion\": \"Camion de demo\",\n    \"capacidadKg\": 25000.0\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-DEMO-{{extSuffix}}\",\n    \"nombre\": \"Demo\",\n    \"apellido\": \"Expo\",\n    \"documento\": \"50000000\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-DEMO-{{extSuffix}}\",\n    \"razonSocial\": \"Cliente Demo Expo\",\n    \"contacto\": \"demo@example.invalid\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-DEMO-{{extSuffix}}\",\n    \"nombre\": \"GLP Demo\",\n    \"descripcion\": \"Producto de demo\"\n  }\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('recepcion responde 201', function () { pm.response.to.have.status(201); });",
+							"pm.test('la orden queda en estado 1', function () { pm.expect(pm.response.json().estado).to.eql(1); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "04 - Tara de la orden de demo",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/tara",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"tara"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"taraKg\": 5000\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('tara responde 200', function () { pm.response.to.have.status(200); });",
+							"var body = pm.response.json();",
+							"pm.test('la orden queda en estado 2', function () { pm.expect(body.estado).to.eql(2); });",
+							"pm.collectionVariables.set('claveActivacion', body.claveActivacion);"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "05 - Activacion de la orden de demo",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/activacion",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"activacion"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"clave\": {{claveActivacion}}\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('activacion responde 200', function () { pm.response.to.have.status(200); });",
+							"pm.test('devuelve el preset para el instrumento', function () { pm.expect(pm.response.json().presetKg).to.be.a('number'); });"
+						]
+					}
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080"
+		},
+		{
+			"key": "orderNumber",
+			"value": ""
+		},
+		{
+			"key": "extSuffix",
+			"value": ""
+		},
+		{
+			"key": "supervisorUsername",
+			"value": ""
+		},
+		{
+			"key": "supervisorPassword",
+			"value": ""
+		},
+		{
+			"key": "tokenSupervisor",
+			"value": ""
+		},
+		{
+			"key": "claveActivacion",
+			"value": ""
+		}
+	]
+}

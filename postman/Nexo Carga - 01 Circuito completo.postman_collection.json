@@ -1,0 +1,627 @@
+{
+  "info": {
+    "name": "Nexo Carga — 01 Circuito completo",
+    "description": "Recorre el circuito completo (recepción → tara → activación → telemetría → alarma → cierre → pesaje final) sobre una orden NUEVA en cada corrida, usando siempre datos reales de las respuestas anteriores (clave de activación, id de alarma, etc.), nunca valores fijos. Pensada para correr con Run (Collection Runner) de punta a punta, o con Send uno por uno para entenderla. Se puede repetir cuantas veces haga falta sin borrar nada de la base: cada corrida genera su propio número de orden y sus propios camión/chofer/cliente/producto. Ejemplo documentado (y verificado): preset 2500 kg, tara 10000 kg, bruto final 12580 kg → neto 2580 kg, diferencia +80 kg. No usa nunca una orden protegida (261210001, 261211001, etc.) como valor por defecto. Entorno: 'Nexo Carga — Local' (ver postman/README.md para la tabla de variables).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Validacion compartida por todos los requests de esta coleccion:",
+          "// si falta una variable del entorno (no simplemente vacia: NO DEFINIDA,",
+          "// que es el caso real de \"{{supervisorUsername}}\" llegando literal),",
+          "// se corta ACA con un mensaje util en vez de mandar el marcador sin",
+          "// resolver al backend.",
+          "function requerida(nombre) {",
+          "    var valor = pm.variables.get(nombre);",
+          "    if (valor === undefined || valor === null || valor === '') {",
+          "        throw new Error('Falta la variable \"' + nombre + '\". Seleccioná el entorno ' +",
+          "            '\"Nexo Carga — Local\" (arriba a la derecha en Postman) y completá sus valores ' +",
+          "            'antes de correr esta colección.');",
+          "    }",
+          "}",
+          "requerida('baseUrl');",
+          "if (pm.info.requestName !== '01 - Login') {",
+          "    requerida('jwtToken');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+            { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] },
+        "description": "También genera, en el pre-request, el número de orden y los códigos externos de esta corrida (todos nuevos, basados en la hora actual) - por eso siempre se puede repetir sin chocar con una corrida anterior."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var sufijo = String(Date.now() % 2000000000);",
+              "pm.collectionVariables.set('orderNumberGenerado', sufijo);",
+              "pm.collectionVariables.set('sufijoDemo', 'CC-' + sufijo);",
+              "pm.collectionVariables.set('jwtToken', '');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    pm.collectionVariables.set('jwtToken', pm.response.text());",
+              "    pm.test('login OK, orden de esta corrida: ' + pm.collectionVariables.get('orderNumberGenerado'), function () {",
+              "        pm.expect(pm.response.text().split('.').length).to.eql(3);",
+              "    });",
+              "} else {",
+              "    pm.collectionVariables.set('jwtToken', '');",
+              "    pm.test('login fallo: revisar supervisorUsername/supervisorPassword del entorno', function () {",
+              "        pm.expect.fail('Login respondió ' + pm.response.code + '. jwtToken quedó vacío, no se reutiliza un token anterior.');",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Consultar configuración de alarmas",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": { "raw": "{{baseUrl}}/api/v1/alarmas/configuracion", "host": ["{{baseUrl}}"], "path": ["api", "v1", "alarmas", "configuracion"] },
+        "description": "Si responde 404, todavía no hay umbral configurado: el siguiente request (03) lo crea. Si ya existe, 03 se salta solo - esta colección nunca pisa una configuración real."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    var body = pm.response.json();",
+              "    pm.collectionVariables.set('alarmaConfigExiste', 'true');",
+              "    pm.collectionVariables.set('umbralVigente', String(body.umbralTemperaturaC));",
+              "    console.log('Ya hay configuracion de alarmas. Umbral vigente: ' + body.umbralTemperaturaC + ' C');",
+              "} else if (pm.response.code === 404) {",
+              "    pm.collectionVariables.set('alarmaConfigExiste', 'false');",
+              "    console.log('No hay configuracion de alarmas todavia: el siguiente request la crea.');",
+              "} else {",
+              "    throw new Error('Respuesta inesperada al consultar la configuracion de alarmas: ' + pm.response.code);",
+              "}",
+              "pm.test('responde 200 o 404', function () { pm.expect([200, 404]).to.include(pm.response.code); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Crear configuración de alarmas (solo si falta)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"umbralTemperaturaC\": 33.00,\n  \"destinatarios\": \"alertas-demo@example.invalid\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/alarmas/configuracion", "host": ["{{baseUrl}}"], "path": ["api", "v1", "alarmas", "configuracion"] },
+        "description": "Acción explícita para crear la configuración SOLO cuando el request 02 encontró un 404 (ver el aviso en pre-request si se salta). Nunca sobrescribe una configuración ya existente: si ya hay una, este request no se envía."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.collectionVariables.get('alarmaConfigExiste') === 'true') {",
+              "    console.log('Ya existe una configuracion de alarmas (umbral ' + pm.collectionVariables.get('umbralVigente') + ' C): se omite este request para no pisarla.');",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.collectionVariables.set('umbralVigente', String(body.umbralTemperaturaC));",
+              "pm.test('configuracion creada con el umbral esperado', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(Number(body.umbralTemperaturaC)).to.eql(33);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Recibir una orden nueva",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberGenerado}},\n  \"fechaCargaPrevista\": \"2026-12-12T08:00:00\",\n  \"presetKg\": 2500,\n  \"camion\": {\n    \"externalCode\": \"{{sufijoDemo}}-CAM\",\n    \"patente\": \"{{sufijoDemo}}\",\n    \"capacidadKg\": 5000\n  },\n  \"chofer\": {\n    \"externalCode\": \"{{sufijoDemo}}-CHO\",\n    \"nombre\": \"Circuito\",\n    \"apellido\": \"Completo\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"{{sufijoDemo}}-CLI\",\n    \"razonSocial\": \"Cliente Circuito Completo SA\"\n  },\n  \"producto\": {\n    \"externalCode\": \"{{sufijoDemo}}-PRO\",\n    \"nombre\": \"GLP Circuito Completo\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] },
+        "description": "Preset 2500 kg (ejemplo documentado). Camión/chofer/cliente/producto son nuevos en cada corrida (código externo con el sufijo generado en 01), así nunca chocan con una corrida anterior."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('orden creada en estado 1', function () {",
+              "    pm.response.to.have.status(201);",
+              "    pm.expect(body.orderNumber).to.eql(Number(pm.collectionVariables.get('orderNumberGenerado')));",
+              "    pm.expect(body.estado).to.eql(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Registrar tara",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"taraKg\": 10000\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/tara",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "tara"]
+        },
+        "description": "Tara 10000 kg (ejemplo documentado). La respuesta trae la clave de activación de 5 dígitos - se guarda sola para el siguiente request, nunca se imprime en la consola."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.collectionVariables.set('claveActivacion', String(body.claveActivacion));",
+              "pm.test('tara registrada, orden en estado 2, clave recibida', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.estado).to.eql(2);",
+              "    pm.expect(body.claveActivacion).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Activar orden",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"clave\": {{claveActivacion}}\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/activacion",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "activacion"]
+        },
+        "description": "Usa la clave real devuelta por el request anterior, nunca un número fijo."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('activada, devuelve el preset', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(Number(body.presetKg)).to.eql(2500);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Enviar lectura de 500 kg",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": 500.000,\n  \"densidad\": 0.5400,\n  \"temperaturaC\": 20.00,\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "lecturas"]
+        },
+        "description": "Masa ACUMULADA: esta orden queda en 500 kg cargados en total, no se suma a nada previo. Temperatura 20 C a propósito, por debajo de cualquier umbral razonable: no debe disparar alarma."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte);",
+              "pm.test('lectura aceptada con masa 500 (no solo 200 OK)', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "    pm.expect(Number(body.masaAcumuladaKg)).to.eql(500);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Enviar lectura de 1500 kg",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": 1500.000,\n  \"densidad\": 0.5400,\n  \"temperaturaC\": 20.00,\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "lecturas"]
+        },
+        "description": "1500 kg acumulados en total (mayor que la lectura anterior, así que no se descarta por masa decreciente)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte);",
+              "pm.test('lectura aceptada con masa 1500', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "    pm.expect(Number(body.masaAcumuladaKg)).to.eql(1500);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - Enviar lectura de 2500 kg y provocar alarma",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": 2500.000,\n  \"densidad\": 0.5400,\n  \"temperaturaC\": {{temperaturaDemo}},\n  \"caudalKgH\": 3000.000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "lecturas"]
+        },
+        "description": "2500 kg acumulados: alcanza el preset de esta orden (no la cierra sola, el cierre sigue siendo el request 12). temperaturaDemo se calcula en el pre-request a partir del umbral REAL vigente (umbral + 2), nunca un 33 fijo - para que esto dispare una alarma sea cual sea el umbral configurado."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var umbral = Number(pm.collectionVariables.get('umbralVigente'));",
+              "pm.collectionVariables.set('temperaturaDemo', (umbral + 2).toFixed(2));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "console.log('aceptada=' + body.aceptada + ' motivoDescarte=' + body.motivoDescarte + ' temperaturaC=' + body.temperaturaC);",
+              "pm.test('lectura aceptada con masa 2500 (alcanza el preset)', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "    pm.expect(Number(body.masaAcumuladaKg)).to.eql(2500);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Consultar alarmas",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/alarmas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "alarmas"]
+        },
+        "description": "Confirma que el request 09 disparó una alarma real y guarda su id para aceptarla en el siguiente request."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var alarmas = pm.response.json();",
+              "var pendiente = alarmas.find(function (a) { return a.aceptada === false; });",
+              "pm.test('hay una alarma pendiente generada por la lectura anterior', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pendiente).to.not.be.undefined;",
+              "});",
+              "if (pendiente) pm.collectionVariables.set('idAlarma', String(pendiente.id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Aceptar alarma",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"observacion\": \"Aceptada automáticamente por la colección de circuito completo.\"\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/alarmas/{{idAlarma}}/aceptacion",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "alarmas", "{{idAlarma}}", "aceptacion"]
+        },
+        "description": "Usa el id real de la alarma obtenido en el request anterior."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('alarma aceptada', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.aceptada).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Cerrar carga",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/cierre",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "cierre"]
+        },
+        "description": "Cierre explícito (2→3), según las reglas reales: requiere activación y al menos una lectura aceptada - ya se cumplen las dos. Sin body."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('cerrada, estado 3', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.estado).to.eql(3);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 - Registrar pesaje final",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{jwtToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"pesoBrutoKg\": 12580\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/pesaje-final",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "pesaje-final"]
+        },
+        "description": "Bruto final 12580 kg (ejemplo documentado). Neto esperado = bruto − tara = 12580 − 10000 = 2580 kg. Diferencia esperada = neto − cargado = 2580 − 2500 = +80 kg."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('conciliación con los valores exactos esperados', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(Number(body.netoKg)).to.eql(2580);",
+              "    pm.expect(Number(body.diferenciaKg)).to.eql(80);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 - Consultar detalle de la orden",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}"]
+        },
+        "description": "La orden debe verse finalizada (estado 4), con todos los datos asociados."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('orden finalizada (estado 4)', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(body.estado).to.eql(4);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 - Consultar conciliación",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/conciliacion",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "conciliacion"]
+        },
+        "description": "Debe poder consultarse por separado del pesaje final (y repetidamente), con el mismo resultado."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var body = pm.response.json();",
+              "pm.test('misma conciliación que en el pesaje final', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(Number(body.netoKg)).to.eql(2580);",
+              "    pm.expect(Number(body.diferenciaKg)).to.eql(80);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 - Consultar lecturas almacenadas (histórico)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/historico",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "historico"]
+        },
+        "description": "Esta orden no configuró un intervalo de muestreo, así que se persiste cada lectura aceptada: deben verse las tres (500/1500/2500 kg)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var historico = pm.response.json();",
+              "pm.test('las tres lecturas aceptadas quedaron guardadas', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(historico.length).to.eql(3);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 - Consultar historial de estados",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{jwtToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberGenerado}}/historial-estados",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberGenerado}}", "historial-estados"]
+        },
+        "description": "Las cuatro transiciones reales (1→2→3→4), auditadas con usuario y fecha/hora reales - no un evento inventado por esta colección."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var historial = pm.response.json();",
+              "pm.test('las cuatro transiciones quedaron auditadas', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(historial.length).to.eql(4);",
+              "    pm.expect(historial.map(function (h) { return h.estadoNuevo; })).to.eql([1, 2, 3, 4]);",
+              "});",
+              "console.log('Circuito completo verificado de punta a punta para la orden ' + pm.collectionVariables.get('orderNumberGenerado'));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "jwtToken", "value": "", "type": "string", "description": "Lo completa el test de 01 - Login. No editar a mano." },
+    { "key": "orderNumberGenerado", "value": "", "type": "string", "description": "Numero de orden nuevo, generado en 01 - Login. No editar a mano." },
+    { "key": "sufijoDemo", "value": "", "type": "string" },
+    { "key": "alarmaConfigExiste", "value": "", "type": "string" },
+    { "key": "umbralVigente", "value": "", "type": "string" },
+    { "key": "temperaturaDemo", "value": "", "type": "string" },
+    { "key": "claveActivacion", "value": "", "type": "string" },
+    { "key": "idAlarma", "value": "", "type": "string" }
+  ]
+}

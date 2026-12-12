@@ -1,0 +1,115 @@
+{
+  "info": {
+    "name": "iw3 - Lectura que dispara alarma de temperatura sobre orden 261211001 (recorrido manual del usuario)",
+    "description": "Envia UNA sola lectura (masaAcumuladaKg 2500, temperaturaC 40, densidad 0.55, caudalKgH 3000) sobre la orden 261211001, que el usuario esta recorriendo manualmente por la web (tara registrada y activada, con una lectura previa de masa 500). La temperatura supera el umbral configurado (33 C), por lo que debe generar una alarma pendiente. No acepta la alarma, no cierra ni finaliza la orden, y no toca la orden 261210001 (reservada, usada para otra prueba manual). El correo de la alarma se envia exclusivamente al receptor SMTP local (127.0.0.1:1025), configurado en el backend - no se usa ningun SMTP real.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "orderNumber", "value": "261211001" }
+  ],
+  "item": [
+    {
+      "name": "01 - Login supervisor",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+            { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('login responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Lectura que supera el umbral de alarma (masa 2500, temp 40, densidad 0.55, caudal 3000)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"masaAcumuladaKg\": 2500,\n  \"densidad\": 0.55,\n  \"temperaturaC\": 40,\n  \"caudalKgH\": 3000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "lecturas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('lectura responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('la lectura se acepto (no descartada: masa creciente respecto de la ultima valida, caudal > 0)', function () {",
+              "    pm.expect(d.aceptada).to.be.true;",
+              "});",
+              "pm.test('los valores devueltos coinciden con los enviados', function () {",
+              "    pm.expect(d.masaAcumuladaKg).to.eql(2500);",
+              "    pm.expect(d.temperaturaC).to.eql(40);",
+              "    pm.expect(d.densidad).to.eql(0.55);",
+              "    pm.expect(d.caudalKgH).to.eql(3000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Confirma que se genero una alarma pendiente por temperatura (40 > umbral 33), sin aceptarla",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/alarmas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "alarmas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var alarmas = pm.response.json();",
+              "pm.test('hay exactamente 1 alarma para esta orden', function () { pm.expect(alarmas.length).to.eql(1); });",
+              "var a = alarmas[0];",
+              "pm.test('la alarma corresponde a la temperatura de 40 grados, con el umbral de 33 aplicado', function () {",
+              "    pm.expect(a.temperaturaC).to.eql(40);",
+              "    pm.expect(a.umbralAplicado).to.eql(33);",
+              "});",
+              "pm.test('la alarma esta PENDIENTE: no se acepto en esta corrida', function () {",
+              "    pm.expect(a.aceptada).to.be.false;",
+              "    pm.expect(a.fechaAceptacion).to.be.null;",
+              "    pm.expect(a.usuarioAceptacion).to.be.null;",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

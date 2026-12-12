@@ -1,0 +1,383 @@
+{
+	"info": {
+		"name": "iw3 - Detalle de orden y historico: exito, invalidos, inexistente, roles, correspondencia",
+		"description": "Cubre los dos endpoints nuevos (GET /orders/{orderNumber} y GET .../historico) sobre la orden de demo ya preparada: exito con datos reales, orden inexistente, numero de orden invalido (no numerico), acceso con ambos roles (los dos autorizados, no hay rol rechazado para estos dos endpoints: ambos piden hasAnyAuthority(OPERADOR,SUPERVISOR)), sin token, y correspondencia entre detalle/historico/conciliacion sobre la misma orden.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "01 - Detalle con supervisor (200, datos reales)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+							"var d = pm.response.json();",
+							"pm.test('trae camion/chofer/cliente/producto', function () {",
+							"    pm.expect(d.camion.externalCode).to.be.a('string');",
+							"    pm.expect(d.chofer.externalCode).to.be.a('string');",
+							"    pm.expect(d.cliente.externalCode).to.be.a('string');",
+							"    pm.expect(d.producto.externalCode).to.be.a('string');",
+							"});",
+							"pm.test('no expone claveActivacion', function () { pm.expect(d.claveActivacion).to.be.undefined; });",
+							"pm.collectionVariables.set('detalleEstado', d.estado);",
+							"pm.collectionVariables.set('detalleMasa', d.masaAcumuladaKg);",
+							"pm.collectionVariables.set('detalleTaraKg', d.taraKg);"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "02 - Detalle con operador (200, mismo contrato)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenOperador}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200', function () { pm.response.to.have.status(200); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "03 - Detalle sin token (401)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 401', function () { pm.response.to.have.status(401); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "04 - Detalle de orden inexistente (404)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/999999999",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"999999999"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 404', function () { pm.response.to.have.status(404); });",
+							"pm.test('el mensaje identifica la orden', function () { pm.expect(pm.response.json().message).to.include('999999999'); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "05 - DEFECTO CONOCIDO (no corregido en este bloque): orderNumber no numerico deberia responder 400 y responde 401",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/no-es-un-numero",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"no-es-un-numero"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// Esto NO es el contrato correcto: un orderNumber invalido deberia",
+							"// dar 400 (error de validacion de entrada), no 401 (que implica",
+							"// problema de autenticacion, y aca SI se mando un token valido).",
+							"// Es un defecto preexistente (forward interno a /error, fuera de la",
+							"// lista de rutas publicas de SecurityConfiguration - mismo patron ya",
+							"// documentado para el caso 403->401 de AccessDeniedException) que",
+							"// afecta a TODOS los endpoints con un path variable numerico, no solo",
+							"// a los nuevos. Se deja este test para que quede registrado y no se",
+							"// pierda, no para validarlo como correcto.",
+							"pm.test('DEFECTO CONOCIDO: responde 401 en vez de 400 (pendiente de corregir, no es el contrato deseado)', function () { pm.response.to.have.status(401); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "06 - Historico con supervisor (200, filas reales)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/historico",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"historico"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+							"var filas = pm.response.json();",
+							"pm.test('hay al menos una fila', function () { pm.expect(filas.length).to.be.above(0); });",
+							"pm.test('la ultima fila coincide con el snapshot del detalle', function () {",
+							"    var ultima = filas[filas.length - 1];",
+							"    pm.expect(Number(ultima.masaAcumuladaKg)).to.eql(Number(pm.collectionVariables.get('detalleMasa')));",
+							"});"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "07 - Historico de orden inexistente (404)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/999999999/historico",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"999999999",
+						"historico"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 404', function () { pm.response.to.have.status(404); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "08 - Historico sin token (401)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/historico",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"historico"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('responde 401', function () { pm.response.to.have.status(401); });"
+						]
+					}
+				}
+			]
+		},
+		{
+			"name": "09 - Si la orden esta en estado 4, conciliacion.taraKg coincide con detalle.taraKg",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/conciliacion",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"conciliacion"
+					]
+				}
+			},
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"if (Number(pm.collectionVariables.get('detalleEstado')) === 4) {",
+							"    pm.test('conciliacion responde 200', function () { pm.response.to.have.status(200); });",
+							"    var c = pm.response.json();",
+							"    pm.test('taraKg de la conciliacion coincide con el del detalle', function () {",
+							"        pm.expect(Number(c.taraKg)).to.eql(Number(pm.collectionVariables.get('detalleTaraKg')));",
+							"    });",
+							"} else {",
+							"    pm.test('orden no en estado 4: se omite la verificacion de conciliacion', function () { pm.expect(true).to.eql(true); });",
+							"}"
+						]
+					}
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080"
+		},
+		{
+			"key": "orderNumber",
+			"value": ""
+		},
+		{
+			"key": "tokenSupervisor",
+			"value": ""
+		},
+		{
+			"key": "tokenOperador",
+			"value": ""
+		},
+		{
+			"key": "detalleEstado",
+			"value": ""
+		},
+		{
+			"key": "detalleMasa",
+			"value": ""
+		},
+		{
+			"key": "detalleTaraKg",
+			"value": ""
+		}
+	]
+}

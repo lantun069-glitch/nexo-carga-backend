@@ -1,0 +1,983 @@
+{
+  "info": {
+    "name": "iw3 - Recepcion: reutilizacion por referencia (id), sincronizacion vigente, carrera y conteos del panel",
+    "description": "Verifica el contrato de reutilizacion por referencia agregado a OrdenRecepcionRequest (camion.id/chofer.id/cliente.id/producto.id): si el DTO anidado trae `id`, el servidor resuelve ese registro TAL CUAL esta guardado y no lee ni actualiza ningun otro campo del DTO (reutilizacion, distinta de alta/sincronizacion); si no trae `id`, sincroniza por externalCode exactamente como antes (crea o actualiza), sin romper a los clientes que ya usaban ese contrato. Incluye el escenario de carrera pedido: seleccionar un registro, que otra solicitud lo actualice mientras tanto, confirmar la orden, y verificar que no revierte esa actualizacion. Tambien cubre resumen-tareas (conteos del panel).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "sufijo", "value": "" },
+    { "key": "tokenOperador", "value": "" },
+    { "key": "tokenSupervisor", "value": "" },
+    { "key": "orderNumberBase", "value": "" },
+    { "key": "orderNumberReusa", "value": "" },
+    { "key": "orderNumberNueva", "value": "" },
+    { "key": "orderNumberSync", "value": "" },
+    { "key": "orderNumberRefId", "value": "" },
+    { "key": "orderNumberRefIdInexistente", "value": "" },
+    { "key": "orderNumberCarreraOtro", "value": "" },
+    { "key": "orderNumberCarreraAsistente", "value": "" },
+    { "key": "orderNumberSoloId", "value": "" },
+    { "key": "orderNumberSoloIdCamionInexistente", "value": "" },
+    { "key": "orderNumberSoloIdChoferInexistente", "value": "" },
+    { "key": "orderNumberSoloIdClienteInexistente", "value": "" },
+    { "key": "orderNumberSoloIdProductoInexistente", "value": "" },
+    { "key": "camionExternalCode", "value": "" },
+    { "key": "choferExternalCode", "value": "" },
+    { "key": "clienteExternalCode", "value": "" },
+    { "key": "productoExternalCode", "value": "" },
+    { "key": "camionIdOriginal", "value": "" },
+    { "key": "choferIdOriginal", "value": "" },
+    { "key": "clienteIdOriginal", "value": "" },
+    { "key": "productoIdOriginal", "value": "" },
+    { "key": "camionCarreraExternalCode", "value": "" },
+    { "key": "camionCarreraId", "value": "" },
+    { "key": "resumenPendientesTaraAntes", "value": "" },
+    { "key": "resumenPendientesActivacionAntes", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "00 - Login (operador y supervisor) + numeros de orden unicos",
+      "item": [
+        {
+          "name": "Login operador",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{operadorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{operadorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login operador responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenOperador', pm.response.text());",
+                  "var ahora = Date.now() % 100000000;",
+                  "pm.collectionVariables.set('sufijo', String(ahora));",
+                  "pm.collectionVariables.set('orderNumberBase', ahora + 10);",
+                  "pm.collectionVariables.set('orderNumberReusa', ahora + 20);",
+                  "pm.collectionVariables.set('orderNumberNueva', ahora + 30);",
+                  "pm.collectionVariables.set('orderNumberSync', ahora + 40);",
+                  "pm.collectionVariables.set('orderNumberRefId', ahora + 50);",
+                  "pm.collectionVariables.set('orderNumberRefIdInexistente', ahora + 60);",
+                  "pm.collectionVariables.set('orderNumberCarreraOtro', ahora + 70);",
+                  "pm.collectionVariables.set('orderNumberCarreraAsistente', ahora + 80);",
+                  "pm.collectionVariables.set('orderNumberSoloId', ahora + 90);",
+                  "pm.collectionVariables.set('orderNumberSoloIdCamionInexistente', ahora + 91);",
+                  "pm.collectionVariables.set('orderNumberSoloIdChoferInexistente', ahora + 92);",
+                  "pm.collectionVariables.set('orderNumberSoloIdClienteInexistente', ahora + 93);",
+                  "pm.collectionVariables.set('orderNumberSoloIdProductoInexistente', ahora + 94);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login supervisor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login supervisor responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Orden base con camion/chofer/cliente/producto totalmente nuevos (201, contrato F2 sin cambios)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberBase}},\n  \"fechaCargaPrevista\": \"2026-12-15T09:00:00\",\n  \"presetKg\": 9000.000,\n  \"camion\": {\n    \"externalCode\": \"CAM-REUT-{{sufijo}}\",\n    \"patente\": \"RE123UT\",\n    \"descripcion\": \"Camion para prueba de reutilizacion\",\n    \"capacidadKg\": 15000.000\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-REUT-{{sufijo}}\",\n    \"nombre\": \"Reuso\",\n    \"apellido\": \"Postman\",\n    \"documento\": \"40222333\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-REUT-{{sufijo}}\",\n    \"razonSocial\": \"Cliente de reutilizacion SA\",\n    \"contacto\": \"contacto@cliente-reut.test\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-REUT-{{sufijo}}\",\n    \"nombre\": \"GLP reutilizacion\",\n    \"descripcion\": \"Producto de prueba\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('creacion responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.test('estado inicial es 1 (Recibida)', function () { pm.expect(d.estado).to.eql(1); });",
+              "pm.collectionVariables.set('camionExternalCode', 'CAM-REUT-' + pm.collectionVariables.get('sufijo'));",
+              "pm.collectionVariables.set('choferExternalCode', 'CHO-REUT-' + pm.collectionVariables.get('sufijo'));",
+              "pm.collectionVariables.set('clienteExternalCode', 'CLI-REUT-' + pm.collectionVariables.get('sufijo'));",
+              "pm.collectionVariables.set('productoExternalCode', 'PRD-REUT-' + pm.collectionVariables.get('sufijo'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Confirmar que camion/chofer/cliente/producto quedaron creados una sola vez (y capturar sus id)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones?buscar={{camionExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones"],
+          "query": [{ "key": "buscar", "value": "{{camionExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('exactamente 1 camion con ese externalCode', function () { pm.expect(d.totalElements).to.eql(1); });",
+              "pm.collectionVariables.set('camionIdOriginal', d.content[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02b - Capturar id del chofer reutilizable",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes?buscar={{choferExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes"],
+          "query": [{ "key": "buscar", "value": "{{choferExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('exactamente 1 chofer con ese externalCode', function () { pm.expect(d.totalElements).to.eql(1); });",
+              "pm.collectionVariables.set('choferIdOriginal', d.content[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Segunda orden reutilizando el MISMO camion/chofer/cliente/producto, con los MISMOS datos (201, sin duplicar)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberReusa}},\n  \"fechaCargaPrevista\": \"2026-12-16T10:00:00\",\n  \"presetKg\": 7000.000,\n  \"camion\": {\n    \"externalCode\": \"{{camionExternalCode}}\",\n    \"patente\": \"RE123UT\",\n    \"descripcion\": \"Camion para prueba de reutilizacion\",\n    \"capacidadKg\": 15000.000\n  },\n  \"chofer\": {\n    \"externalCode\": \"{{choferExternalCode}}\",\n    \"nombre\": \"Reuso\",\n    \"apellido\": \"Postman\",\n    \"documento\": \"40222333\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"{{clienteExternalCode}}\",\n    \"razonSocial\": \"Cliente de reutilizacion SA\",\n    \"contacto\": \"contacto@cliente-reut.test\"\n  },\n  \"producto\": {\n    \"externalCode\": \"{{productoExternalCode}}\",\n    \"nombre\": \"GLP reutilizacion\",\n    \"descripcion\": \"Producto de prueba\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('creacion responde 201 (misma identidad por externalCode, no rechazada)', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.test('orderNumber es el de esta segunda orden, no la primera', function () { pm.expect(d.orderNumber).to.eql(Number(pm.collectionVariables.get('orderNumberReusa'))); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Tras reutilizar, sigue habiendo exactamente 1 camion/chofer/cliente/producto con ese externalCode (no se duplico)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones?buscar={{camionExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones"],
+          "query": [{ "key": "buscar", "value": "{{camionExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('sigue habiendo exactamente 1 (no se creo un duplicado)', function () { pm.expect(d.totalElements).to.eql(1); });",
+              "pm.test('mismo id que antes de la reutilizacion', function () { pm.expect(d.content[0].id).to.eql(pm.collectionVariables.get('camionIdOriginal')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - El camion reutilizado (sin id, por externalCode) conserva sus datos originales porque se reenviaron iguales",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionIdOriginal}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionIdOriginal}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('patente y capacidad identicas a las originales', function () {",
+              "    pm.expect(d.patente).to.eql('RE123UT');",
+              "    pm.expect(d.capacidadKg).to.eql(15000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Buscar cliente reutilizado (200, sigue habiendo exactamente 1; capturar su id)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/clientes?buscar={{clienteExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "clientes"],
+          "query": [{ "key": "buscar", "value": "{{clienteExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('exactamente 1 cliente con ese externalCode (no duplicado)', function () { pm.expect(d.length).to.eql(1); });",
+              "pm.test('razon social sin cambios', function () { pm.expect(d[0].razonSocial).to.eql('Cliente de reutilizacion SA'); });",
+              "pm.collectionVariables.set('clienteIdOriginal', d[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Buscar producto reutilizado (200, sigue habiendo exactamente 1; capturar su id)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/productos?buscar={{productoExternalCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "productos"],
+          "query": [{ "key": "buscar", "value": "{{productoExternalCode}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('exactamente 1 producto con ese externalCode (no duplicado)', function () { pm.expect(d.length).to.eql(1); });",
+              "pm.test('nombre sin cambios', function () { pm.expect(d[0].nombre).to.eql('GLP reutilizacion'); });",
+              "pm.collectionVariables.set('productoIdOriginal', d[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Sincronizacion vigente (sin id): reenviar el mismo externalCode con datos distintos SI actualiza el registro compartido",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSync}},\n  \"fechaCargaPrevista\": \"2026-12-17T11:00:00\",\n  \"presetKg\": 5000.000,\n  \"camion\": {\n    \"externalCode\": \"{{camionExternalCode}}\",\n    \"patente\": \"CAMBIO01\",\n    \"descripcion\": \"Dato distinto a proposito, para confirmar que sincronizarCamion sigue actualizando sin id\",\n    \"capacidadKg\": 20000.000\n  },\n  \"chofer\": {\n    \"externalCode\": \"{{choferExternalCode}}\",\n    \"nombre\": \"Reuso\",\n    \"apellido\": \"Postman\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"{{clienteExternalCode}}\",\n    \"razonSocial\": \"Cliente de reutilizacion SA\"\n  },\n  \"producto\": {\n    \"externalCode\": \"{{productoExternalCode}}\",\n    \"nombre\": \"GLP reutilizacion\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('creacion responde 201 (contrato de sincronizacion vigente, sin cambios)', function () { pm.response.to.have.status(201); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - Confirma que, SIN id, la patente/capacidad del camion SI cambiaron (sincronizacion por externalCode, contrato vigente)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionIdOriginal}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionIdOriginal}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('sincronizarCamion (sin id) actualizo patente/capacidad al reenviarlas distintas - contrato vigente, sin cambios', function () {",
+              "    pm.expect(d.patente).to.eql('CAMBIO01');",
+              "    pm.expect(d.capacidadKg).to.eql(20000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Reutilizacion POR REFERENCIA (id): camion/chofer/cliente/producto con datos DISTINTOS en el DTO (201)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberRefId}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 6000.000,\n  \"camion\": {\n    \"id\": {{camionIdOriginal}},\n    \"externalCode\": \"{{camionExternalCode}}\",\n    \"patente\": \"DATO-IGNORADO\",\n    \"capacidadKg\": 1\n  },\n  \"chofer\": {\n    \"id\": {{choferIdOriginal}},\n    \"externalCode\": \"{{choferExternalCode}}\",\n    \"nombre\": \"Ignorado\",\n    \"apellido\": \"Ignorado\"\n  },\n  \"cliente\": {\n    \"id\": {{clienteIdOriginal}},\n    \"externalCode\": \"{{clienteExternalCode}}\",\n    \"razonSocial\": \"Razon social ignorada\"\n  },\n  \"producto\": {\n    \"id\": {{productoIdOriginal}},\n    \"externalCode\": \"{{productoExternalCode}}\",\n    \"nombre\": \"Nombre ignorado\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('creacion responde 201 (reutilizacion por referencia, no rechazada)', function () { pm.response.to.have.status(201); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Confirma que la reutilizacion POR ID no modifico ninguno de los 4 registros (datos del DTO ignorados)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionIdOriginal}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionIdOriginal}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('camion: patente/capacidad siguen siendo las de la sincronizacion previa (CAMBIO01/20000), no DATO-IGNORADO/1', function () {",
+              "    pm.expect(d.patente).to.eql('CAMBIO01');",
+              "    pm.expect(d.capacidadKg).to.eql(20000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Confirma chofer/cliente/producto tambien intactos tras la reutilizacion por id",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/{{choferIdOriginal}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "{{choferIdOriginal}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('chofer: nombre/apellido siguen siendo Reuso/Postman, no Ignorado/Ignorado', function () {",
+              "    pm.expect(d.nombre).to.eql('Reuso');",
+              "    pm.expect(d.apellido).to.eql('Postman');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 - Referencia por id a un camion inexistente (404, no 500 ni 201)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberRefIdInexistente}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 1000.000,\n  \"camion\": {\n    \"id\": 999999999,\n    \"externalCode\": \"X\",\n    \"patente\": \"X\",\n    \"capacidadKg\": 1\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-REFID-INEX-{{sufijo}}\",\n    \"nombre\": \"X\",\n    \"apellido\": \"X\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-REFID-INEX-{{sufijo}}\",\n    \"razonSocial\": \"X\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-REFID-INEX-{{sufijo}}\",\n    \"nombre\": \"X\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('id inexistente responde 404', function () { pm.response.to.have.status(404); });",
+              "var d = pm.response.json();",
+              "pm.test('mensaje identifica el id inexistente', function () { pm.expect(d.message).to.include('999999999'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13b - Referencia por id SIN NINGUN otro campo: camion/chofer/cliente/producto con {\"id\": ...} unicamente (201)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSoloId}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 6000.000,\n  \"camion\": { \"id\": {{camionIdOriginal}} },\n  \"chofer\": { \"id\": {{choferIdOriginal}} },\n  \"cliente\": { \"id\": {{clienteIdOriginal}} },\n  \"producto\": { \"id\": {{productoIdOriginal}} }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('201: alcanza con enviar unicamente {id} por entidad, sin los campos del alta/sincronizacion', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13c - Confirma que los 4 registros siguen intactos tras la reutilizacion solo-id",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionIdOriginal}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionIdOriginal}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('el camion sigue con los datos de la sincronizacion previa (CAMBIO01/20000), no con nulls', function () {",
+              "    pm.expect(d.patente).to.eql('CAMBIO01');",
+              "    pm.expect(d.capacidadKg).to.eql(20000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13d - Referencia por id SIN ningun otro campo, a registros INEXISTENTES (404 para cada una de las 4 entidades)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSoloIdChoferInexistente}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 1000.000,\n  \"camion\": { \"id\": {{camionIdOriginal}} },\n  \"chofer\": { \"id\": 999999998 },\n  \"cliente\": { \"id\": {{clienteIdOriginal}} },\n  \"producto\": { \"id\": {{productoIdOriginal}} }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('chofer {id} inexistente, sin otros campos, responde 404 (no 400 ni 500)', function () { pm.response.to.have.status(404); });",
+              "var d = pm.response.json();",
+              "pm.test('mensaje identifica el id de chofer inexistente', function () { pm.expect(d.message).to.include('999999998'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13e - Referencia por id SIN ningun otro campo, cliente inexistente (404)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSoloIdClienteInexistente}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 1000.000,\n  \"camion\": { \"id\": {{camionIdOriginal}} },\n  \"chofer\": { \"id\": {{choferIdOriginal}} },\n  \"cliente\": { \"id\": 999999997 },\n  \"producto\": { \"id\": {{productoIdOriginal}} }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('cliente {id} inexistente, sin otros campos, responde 404', function () { pm.response.to.have.status(404); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13f - Referencia por id SIN ningun otro campo, producto inexistente (404)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSoloIdProductoInexistente}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 1000.000,\n  \"camion\": { \"id\": {{camionIdOriginal}} },\n  \"chofer\": { \"id\": {{choferIdOriginal}} },\n  \"cliente\": { \"id\": {{clienteIdOriginal}} },\n  \"producto\": { \"id\": 999999996 }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('producto {id} inexistente, sin otros campos, responde 404', function () { pm.response.to.have.status(404); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13g - Contrato anterior SIN id, SIN los campos requeridos: sigue exigiendolos (400), no se relajo",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberSoloIdCamionInexistente}},\n  \"fechaCargaPrevista\": \"2026-12-19T09:00:00\",\n  \"presetKg\": 1000.000,\n  \"camion\": { \"patente\": \"SOLOPATENTE\" },\n  \"chofer\": { \"id\": {{choferIdOriginal}} },\n  \"cliente\": { \"id\": {{clienteIdOriginal}} },\n  \"producto\": { \"id\": {{productoIdOriginal}} }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('camion sin id y con externalCode/capacidadKg faltantes sigue respondiendo 400 (el contrato anterior no se relajo)', function () { pm.response.to.have.status(400); });",
+              "var d = pm.response.json();",
+              "pm.test('reporta exactamente los campos faltantes de ese camion', function () {",
+              "    pm.expect(d.message).to.include('camion.externalCode');",
+              "    pm.expect(d.message).to.include('camion.capacidadKg');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 - ESCENARIO DE CARRERA, paso A: alta de un camion que el asistente va a 'seleccionar'",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-CARRERA-{{sufijo}}\",\n  \"patente\": \"PATENTEA1\",\n  \"capacidadKg\": 10000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('camionCarreraExternalCode', d.externalCode);",
+              "pm.collectionVariables.set('camionCarreraId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 - ESCENARIO DE CARRERA, paso B: OTRA solicitud actualiza ese camion (sincronizacion sin id) mientras el asistente ya lo tenia seleccionado",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberCarreraOtro}},\n  \"fechaCargaPrevista\": \"2026-12-21T09:00:00\",\n  \"presetKg\": 3000.000,\n  \"camion\": {\n    \"externalCode\": \"{{camionCarreraExternalCode}}\",\n    \"patente\": \"PATENTEB2\",\n    \"capacidadKg\": 11000.000\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-CARRERA-OTRO-{{sufijo}}\",\n    \"nombre\": \"Otro\",\n    \"apellido\": \"Proceso\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-CARRERA-OTRO-{{sufijo}}\",\n    \"razonSocial\": \"Cliente otro proceso\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-CARRERA-OTRO-{{sufijo}}\",\n    \"nombre\": \"GLP otro proceso\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('la otra solicitud se crea bien (201)', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 - ESCENARIO DE CARRERA, verificacion intermedia: el camion ya quedo con la patente actualizada por la otra solicitud",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionCarreraId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionCarreraId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('patente ya es la actualizada por la otra solicitud (PATENTEB2)', function () { pm.expect(d.patente).to.eql('PATENTEB2'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 - ESCENARIO DE CARRERA, paso C: se confirma la orden del asistente, usando el SNAPSHOT VIEJO (patente A) + id de referencia",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberCarreraAsistente}},\n  \"fechaCargaPrevista\": \"2026-12-21T10:00:00\",\n  \"presetKg\": 4000.000,\n  \"camion\": {\n    \"id\": {{camionCarreraId}},\n    \"externalCode\": \"{{camionCarreraExternalCode}}\",\n    \"patente\": \"PATENTEA1\",\n    \"capacidadKg\": 10000\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-CARRERA-ASIST-{{sufijo}}\",\n    \"nombre\": \"Asistente\",\n    \"apellido\": \"Confirma\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-CARRERA-ASIST-{{sufijo}}\",\n    \"razonSocial\": \"Cliente asistente\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-CARRERA-ASIST-{{sufijo}}\",\n    \"nombre\": \"GLP asistente\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('se confirma la orden del asistente (201)', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 - ESCENARIO DE CARRERA, paso D: la orden usa el camion existente (mismo externalCode)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberCarreraAsistente}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberCarreraAsistente}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var orden = pm.response.json();",
+              "pm.test('la orden quedo asociada al camion existente (mismo externalCode)', function () {",
+              "    pm.expect(orden.camion.externalCode).to.eql(pm.collectionVariables.get('camionCarreraExternalCode'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 - ESCENARIO DE CARRERA, paso E: el camion NO fue revertido al snapshot viejo del asistente (sigue con la actualizacion concurrente)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionCarreraId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionCarreraId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('patente sigue siendo PATENTEB2 (la de la actualizacion concurrente), no PATENTEA1 (el snapshot viejo que tenia el asistente)', function () {",
+              "    pm.expect(d.patente).to.eql('PATENTEB2');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 - Resumen de tareas del panel: conteo pendientesTara ANTES de la siguiente recepcion",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/resumen-tareas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "resumen-tareas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('trae las 6 categorias esperadas', function () {",
+              "    ['pendientesTara','pendientesActivacion','activadasSinLectura','conLecturasPendienteCierre','pendientesPesajeFinal','finalizadas'].forEach(function (k) {",
+              "        pm.expect(d).to.have.property(k);",
+              "        pm.expect(d[k]).to.be.a('number');",
+              "    });",
+              "});",
+              "pm.collectionVariables.set('resumenPendientesTaraAntes', d.pendientesTara);",
+              "pm.collectionVariables.set('resumenPendientesActivacionAntes', d.pendientesActivacion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 - Nueva orden recibida (para mover el conteo del panel)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{orderNumberNueva}},\n  \"fechaCargaPrevista\": \"2026-12-18T08:00:00\",\n  \"presetKg\": 4000.000,\n  \"camion\": {\n    \"externalCode\": \"CAM-PANEL-{{sufijo}}\",\n    \"patente\": \"PANEL001\",\n    \"capacidadKg\": 10000.000\n  },\n  \"chofer\": {\n    \"externalCode\": \"CHO-PANEL-{{sufijo}}\",\n    \"nombre\": \"Panel\",\n    \"apellido\": \"Test\"\n  },\n  \"cliente\": {\n    \"externalCode\": \"CLI-PANEL-{{sufijo}}\",\n    \"razonSocial\": \"Cliente panel\"\n  },\n  \"producto\": {\n    \"externalCode\": \"PRD-PANEL-{{sufijo}}\",\n    \"nombre\": \"GLP panel\"\n  }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('creacion responde 201', function () { pm.response.to.have.status(201); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 - pendientesTara aumento en exactamente 1 tras la nueva recepcion",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/resumen-tareas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "resumen-tareas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('pendientesTara = antes + 1 (una orden nueva es una orden recibida mas)', function () {",
+              "    pm.expect(d.pendientesTara).to.eql(pm.collectionVariables.get('resumenPendientesTaraAntes') + 1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 - Registrar tara sobre la orden nueva (1 -> 2)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"taraKg\": 11000.000\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumberNueva}}/tara",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumberNueva}}", "tara"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('tara responde 200', function () { pm.response.to.have.status(200); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 - Tras la tara, pendientesTara vuelve al valor original y pendientesActivacion aumento en 1",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/resumen-tareas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "resumen-tareas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('pendientesTara vuelve al valor de antes de la recepcion (la orden ya no esta en estado 1)', function () {",
+              "    pm.expect(d.pendientesTara).to.eql(pm.collectionVariables.get('resumenPendientesTaraAntes'));",
+              "});",
+              "pm.test('pendientesActivacion = antes + 1 (estado 2, todavia sin activar)', function () {",
+              "    pm.expect(d.pendientesActivacion).to.eql(pm.collectionVariables.get('resumenPendientesActivacionAntes') + 1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 - Resumen de tareas sin token (401)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/resumen-tareas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "resumen-tareas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    }
+  ]
+}

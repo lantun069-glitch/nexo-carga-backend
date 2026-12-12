@@ -1,0 +1,117 @@
+{
+	"info": {
+		"name": "iw3 - Demo final: telemetria continua (cadencia controlada)",
+		"description": "Una sola lectura por iteracion, con masa creciente. Pensada para correrse dos veces con --delay-request distinto (ej. 500 y luego 2000) sobre la MISMA orden, para mostrar la diferencia real de cadencia de inyeccion - no confundir ese delay con la frecuencia de actualizacion del frontend (eso es un numero fijo en el codigo del FE, no algo que controle esta coleccion) ni con el intervalo de persistencia del historico (eso es `detalleIntervaloSegundos` en el backend, que no se tocó aquí). El pre-request script mide el tiempo real entre una iteracion y la siguiente y lo deja en la consola (--verbose) y en el cuerpo de cada test, porque un --delay-request configurado no es necesariamente la cadencia real entregada (hay tiempo de procesamiento y de red encima).",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Lectura continua",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Authorization",
+						"value": "Bearer {{tokenSupervisor}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/lecturas",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"v1",
+						"orders",
+						"{{orderNumber}}",
+						"lecturas"
+					]
+				},
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"masaAcumuladaKg\": {{masaActual}},\n  \"densidad\": 0.55,\n  \"temperaturaC\": 20.0,\n  \"caudalKgH\": 400\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				}
+			},
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// masaBase llega por --env-var (calculado por el script que",
+							"// orquesta la demo, a partir de la masa real actual de la orden).",
+							"// Se usa solo para SEMBRAR masaActual una vez: --env-var tiene mas",
+							"// precedencia que una variable de coleccion, asi que escribir",
+							"// directamente sobre 'masaBase' nunca se vería en la iteracion",
+							"// siguiente - por eso el contador que de verdad avanza vive en",
+							"// 'masaActual', que no se pasa por linea de comandos.",
+							"if (pm.collectionVariables.get('masaIniciada') !== 'true') {",
+							"    pm.collectionVariables.set('masaActual', Number(pm.variables.get('masaBase')))",
+							"    pm.collectionVariables.set('masaIniciada', 'true')",
+							"}",
+							"var siguienteMasa = Number(pm.collectionVariables.get('masaActual')) + 350",
+							"pm.collectionVariables.set('masaActual', siguienteMasa)",
+							"",
+							"var ahora = Date.now()",
+							"var anterior = pm.collectionVariables.get('timestampAnterior')",
+							"if (anterior) {",
+							"    console.log('[telemetria-continua] intervalo real desde la iteracion anterior: ' + (ahora - Number(anterior)) + ' ms')",
+							"}",
+							"pm.collectionVariables.set('timestampAnterior', String(ahora))"
+						]
+					}
+				},
+				{
+					"listen": "test",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"pm.test('lectura responde 200', function () { pm.response.to.have.status(200); });",
+							"pm.test('la lectura fue aceptada', function () { pm.expect(pm.response.json().aceptada).to.eql(true); });"
+						]
+					}
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080"
+		},
+		{
+			"key": "orderNumber",
+			"value": ""
+		},
+		{
+			"key": "tokenSupervisor",
+			"value": ""
+		},
+		{
+			"key": "masaBase",
+			"value": "500"
+		},
+		{
+			"key": "timestampAnterior",
+			"value": ""
+		},
+		{
+			"key": "masaActual",
+			"value": ""
+		},
+		{
+			"key": "masaIniciada",
+			"value": ""
+		}
+	]
+}

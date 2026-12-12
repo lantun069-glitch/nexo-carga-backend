@@ -1,0 +1,171 @@
+{
+  "info": {
+    "name": "iw3 - Verificacion de solo lectura: orden 261211001 finalizada manualmente por la web",
+    "description": "Confirma por API el estado final de la orden 261211001 (finalizada por el usuario desde la web): detalle, conciliacion, historico y la alarma aceptada. Todas las solicitudes, salvo el login, son GET - ninguna modifica la orden. No toca la orden 261210001.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "orderNumber", "value": "261211001" }
+  ],
+  "item": [
+    {
+      "name": "01 - Login supervisor",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+            { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+          ]
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('login responde 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Detalle de la orden: estado 4 y tara 10000",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('estado 4 (Finalizada)', function () { pm.expect(d.estado).to.eql(4); });",
+              "pm.test('taraKg 10000', function () { pm.expect(d.taraKg).to.eql(10000); });",
+              "pm.test('pesoBrutoKg 12580 (pesaje final ya registrado)', function () { pm.expect(d.pesoBrutoKg).to.eql(12580); });",
+              "pm.test('ultima masa acumulada 2500', function () { pm.expect(d.masaAcumuladaKg).to.eql(2500); });",
+              "pm.test('fechaPesajeFinal y fechaFinCarga presentes', function () {",
+              "    pm.expect(d.fechaPesajeFinal).to.not.be.null;",
+              "    pm.expect(d.fechaFinCarga).to.not.be.null;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Conciliacion: neto 2580, diferencia +80, promedio temperatura 31",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/conciliacion",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "conciliacion"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var c = pm.response.json();",
+              "pm.test('taraKg 10000', function () { pm.expect(c.taraKg).to.eql(10000); });",
+              "pm.test('pesoBrutoKg 12580', function () { pm.expect(c.pesoBrutoKg).to.eql(12580); });",
+              "pm.test('netoKg 2580 (bruto - tara)', function () { pm.expect(c.netoKg).to.eql(12580 - 10000); });",
+              "pm.test('productoCargadoKg 2500 (ultima masa aceptada)', function () { pm.expect(c.productoCargadoKg).to.eql(2500); });",
+              "pm.test('diferenciaKg +80 (neto - producto cargado)', function () { pm.expect(c.diferenciaKg).to.eql(80); });",
+              "pm.test('promedioTemperaturaC 31 (promedio de 22 y 40)', function () { pm.expect(c.promedioTemperaturaC).to.eql(31); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Historico: dos lecturas persistidas",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/historico",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "historico"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var h = pm.response.json();",
+              "pm.test('hay exactamente 2 lecturas historicas', function () { pm.expect(h.length).to.eql(2); });",
+              "pm.test('primera lectura: masa 500, temp 22', function () {",
+              "    pm.expect(h[0].masaAcumuladaKg).to.eql(500);",
+              "    pm.expect(h[0].temperaturaC).to.eql(22);",
+              "});",
+              "pm.test('segunda lectura: masa 2500, temp 40', function () {",
+              "    pm.expect(h[1].masaAcumuladaKg).to.eql(2500);",
+              "    pm.expect(h[1].temperaturaC).to.eql(40);",
+              "});",
+              "pm.test('el promedio de temperatura de estas dos lecturas es 31', function () {",
+              "    pm.expect((h[0].temperaturaC + h[1].temperaturaC) / 2).to.eql(31);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Alarma aceptada por test_supervisor, con observacion",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{orderNumber}}/alarmas",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{orderNumber}}", "alarmas"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('responde 200', function () { pm.response.to.have.status(200); });",
+              "var alarmas = pm.response.json();",
+              "pm.test('hay exactamente 1 alarma', function () { pm.expect(alarmas.length).to.eql(1); });",
+              "var a = alarmas[0];",
+              "pm.test('la alarma esta aceptada', function () { pm.expect(a.aceptada).to.be.true; });",
+              "pm.test('fue aceptada por test_supervisor', function () { pm.expect(a.usuarioAceptacion).to.eql('test_supervisor'); });",
+              "pm.test('tiene fecha de aceptacion', function () { pm.expect(a.fechaAceptacion).to.not.be.null; });",
+              "pm.test('tiene una observacion no vacia', function () {",
+              "    pm.expect(a.observacion).to.be.a('string');",
+              "    pm.expect(a.observacion.trim().length).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
