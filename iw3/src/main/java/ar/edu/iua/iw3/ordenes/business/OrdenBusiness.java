@@ -32,6 +32,7 @@ import ar.edu.iua.iw3.ordenes.controllers.dto.HistorialEstadoResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenDetalleResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenListadoResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ResumenTareasResponse;
+import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenModificacionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionRequest.CamionDTO;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionRequest.ChoferDTO;
@@ -192,6 +193,66 @@ public class OrdenBusiness implements IOrdenBusiness {
 
 			return orden;
 		} catch (FoundException | NotFoundException | BusinessException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			throw BusinessException.builder().ex(e).build();
+		}
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public Orden modificarOrden(Integer orderNumber, OrdenModificacionRequest request)
+			throws NotFoundException, InvalidStateException, BusinessException {
+		try {
+			// Mismo bloqueo que registrarTara: una tara concurrente que saque
+			// la orden de estado 1 se serializa con esta modificacion, para
+			// que ninguna de las dos "gane" sobre una lectura ya vieja del
+			// estado.
+			Orden orden = ordenDAO.findByOrderNumberForUpdate(orderNumber)
+					.orElseThrow(() -> NotFoundException.builder()
+							.message("No existe una orden con orderNumber=" + orderNumber).build());
+
+			if (orden.getEstado() != 1) {
+				throw InvalidStateException.builder().message("La orden orderNumber=" + orderNumber
+						+ " no esta en estado 1 (estado actual: " + orden.getEstado()
+						+ "), no se pueden modificar sus datos de recepcion").build();
+			}
+
+			orden.setFechaCargaPrevista(request.getFechaCargaPrevista());
+			orden.setPresetKg(request.getPresetKg());
+			return ordenDAO.save(orden);
+		} catch (NotFoundException | InvalidStateException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			throw BusinessException.builder().ex(e).build();
+		}
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public void eliminarOrden(Integer orderNumber) throws NotFoundException, InvalidStateException, BusinessException {
+		try {
+			// Mismo bloqueo que modificarOrden/registrarTara.
+			Orden orden = ordenDAO.findByOrderNumberForUpdate(orderNumber)
+					.orElseThrow(() -> NotFoundException.builder()
+							.message("No existe una orden con orderNumber=" + orderNumber).build());
+
+			if (orden.getEstado() != 1) {
+				throw InvalidStateException.builder().message("La orden orderNumber=" + orderNumber
+						+ " no esta en estado 1 (estado actual: " + orden.getEstado()
+						+ "), no se puede eliminar: tiene actividad de carga o informacion historica que debe conservarse")
+						.build();
+			}
+
+			// Explicito, no una cascada general: con la orden en estado 1 la
+			// unica fila de HistorialEstado posible es la de su creacion (ver
+			// Javadoc de IOrdenBusiness.eliminarOrden). DetalleCarga/Alarma
+			// nunca existen para una orden que no paso por activacion.
+			historialDAO.deleteByOrden(orden);
+			ordenDAO.delete(orden);
+		} catch (NotFoundException | InvalidStateException e) {
 			throw e;
 		} catch (Exception e) {
 			log.error(e.getMessage(), e);

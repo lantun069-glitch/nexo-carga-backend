@@ -10,10 +10,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -39,6 +41,7 @@ import ar.edu.iua.iw3.ordenes.controllers.dto.ConciliacionResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.LecturaRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.LecturaResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenListadoResponse;
+import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenModificacionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.PesajeFinalRequest;
@@ -219,6 +222,80 @@ public class OrdenRestController extends BaseRestController {
 			return new ResponseEntity<>(body, HttpStatus.OK);
 		} catch (InvalidQueryParamException e) {
 			return new ResponseEntity<>(response.build(HttpStatus.BAD_REQUEST, null, e.getMessage()), HttpStatus.BAD_REQUEST);
+		}
+	}
+
+	@Operation(summary = "Modificar los datos de recepción de una orden (estado 1 únicamente)",
+			description = "Modifica fechaCargaPrevista y presetKg de una orden que todavía no tiene tara (estado "
+					+ "1). No permite cambiar orderNumber, camión/chofer (tienen su propia gestión de "
+					+ "modificación), cliente/producto (fuera de alcance de este ABM) ni detalleIntervaloSegundos "
+					+ "(fijado únicamente en la recepción). No cambia el estado de la orden ni agrega una fila en "
+					+ "HistorialEstado. Requiere autenticación JWT y el rol ROLE_SUPERVISOR.")
+	@ApiResponses({
+			@ApiResponse(responseCode = "200", description = "Datos de recepción modificados."),
+			@ApiResponse(responseCode = "400", description = "Entrada inválida (mismas reglas que la recepción).",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "401", description = "Sin token o token inválido/alterado.", content = @Content),
+			@ApiResponse(responseCode = "403", description = "Autenticado pero sin ROLE_SUPERVISOR.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "404", description = "No existe una orden con ese orderNumber.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "409", description = "La orden no está en estado 1.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "500", description = "Error no clasificado al procesar la solicitud.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class)))
+	})
+	@PutMapping(value = "/{orderNumber}", consumes = MediaType.APPLICATION_JSON_VALUE,
+			produces = MediaType.APPLICATION_JSON_VALUE)
+	@PreAuthorize("hasAuthority('ROLE_SUPERVISOR')")
+	public ResponseEntity<?> modificar(@PathVariable Integer orderNumber,
+			@org.springframework.web.bind.annotation.RequestBody @Valid OrdenModificacionRequest request) {
+		try {
+			ordenBusiness.modificarOrden(orderNumber, request);
+			return new ResponseEntity<>(ordenBusiness.obtenerDetalle(orderNumber), HttpStatus.OK);
+		} catch (NotFoundException e) {
+			return new ResponseEntity<>(response.build(HttpStatus.NOT_FOUND, null, e.getMessage()), HttpStatus.NOT_FOUND);
+		} catch (InvalidStateException e) {
+			return new ResponseEntity<>(response.build(HttpStatus.CONFLICT, null, e.getMessage()), HttpStatus.CONFLICT);
+		} catch (BusinessException e) {
+			return new ResponseEntity<>(
+					response.build(HttpStatus.INTERNAL_SERVER_ERROR, null, "Error interno al procesar la solicitud"),
+					HttpStatus.INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	@Operation(summary = "Eliminar una orden (estado 1 únicamente)",
+			description = "Elimina una orden que todavía no tiene actividad de carga ni información histórica que "
+					+ "deba conservarse: requiere que esté en estado 1 (sin tara, activación, telemetría, cierre "
+					+ "ni pesaje final). Elimina también el único HistorialEstado de esa orden (el de su "
+					+ "creación); no es una eliminación en cascada general. Requiere autenticación JWT y el rol "
+					+ "ROLE_SUPERVISOR.")
+	@ApiResponses({
+			@ApiResponse(responseCode = "204", description = "Orden eliminada."),
+			@ApiResponse(responseCode = "401", description = "Sin token o token inválido/alterado.", content = @Content),
+			@ApiResponse(responseCode = "403", description = "Autenticado pero sin ROLE_SUPERVISOR.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "404", description = "No existe una orden con ese orderNumber.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "409", description = "La orden no está en estado 1.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class))),
+			@ApiResponse(responseCode = "500", description = "Error no clasificado al procesar la solicitud.",
+					content = @Content(schema = @Schema(implementation = StandartResponse.class)))
+	})
+	@DeleteMapping(value = "/{orderNumber}")
+	@PreAuthorize("hasAuthority('ROLE_SUPERVISOR')")
+	public ResponseEntity<?> eliminar(@PathVariable Integer orderNumber) {
+		try {
+			ordenBusiness.eliminarOrden(orderNumber);
+			return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+		} catch (NotFoundException e) {
+			return new ResponseEntity<>(response.build(HttpStatus.NOT_FOUND, null, e.getMessage()), HttpStatus.NOT_FOUND);
+		} catch (InvalidStateException e) {
+			return new ResponseEntity<>(response.build(HttpStatus.CONFLICT, null, e.getMessage()), HttpStatus.CONFLICT);
+		} catch (BusinessException e) {
+			return new ResponseEntity<>(
+					response.build(HttpStatus.INTERNAL_SERVER_ERROR, null, "Error interno al procesar la solicitud"),
+					HttpStatus.INTERNAL_SERVER_ERROR);
 		}
 	}
 

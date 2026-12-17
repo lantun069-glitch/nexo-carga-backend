@@ -14,6 +14,7 @@ import ar.edu.iua.iw3.ordenes.controllers.dto.HistorialEstadoResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenDetalleResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenListadoResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ResumenTareasResponse;
+import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenModificacionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.OrdenRecepcionRequest;
 import ar.edu.iua.iw3.ordenes.model.Alarma;
 import ar.edu.iua.iw3.ordenes.model.Orden;
@@ -29,6 +30,31 @@ public interface IOrdenBusiness {
 	 */
 	public Orden recibirOrden(OrdenRecepcionRequest request, String actor)
 			throws FoundException, NotFoundException, BusinessException;
+
+	/**
+	 * Modifica los datos de recepcion de una orden (ampliacion del ABM,
+	 * ROLE_SUPERVISOR exclusivo, verificado en el controller): fechaCargaPrevista
+	 * y presetKg. Requiere que la orden exista y este en estado 1 - la misma
+	 * precondicion que cualquier otro dato de recepcion todavia sin tara/
+	 * activacion/telemetria asociada. No cambia el estado ni agrega una fila
+	 * en HistorialEstado (esta operacion no es una transicion de estado).
+	 * Bloquea la fila de la orden (mismo PESSIMISTIC_WRITE que registrarTara)
+	 * para serializarse con una tara concurrente que la saque de estado 1.
+	 */
+	public Orden modificarOrden(Integer orderNumber, OrdenModificacionRequest request)
+			throws NotFoundException, InvalidStateException, BusinessException;
+
+	/**
+	 * Elimina una orden (ampliacion del ABM, ROLE_SUPERVISOR exclusivo).
+	 * Requiere que la orden exista y este en estado 1: sin tara, activacion,
+	 * telemetria, cierre ni pesaje final - ninguna activida de carga ni
+	 * informacion historica que deba conservarse todavia. Elimina tambien el
+	 * unico HistorialEstado de esa orden (el de su creacion, la unica fila
+	 * posible con la orden en estado 1) de forma explicita, no por cascada
+	 * general. Misma proteccion de concurrencia (PESSIMISTIC_WRITE) que
+	 * modificarOrden/registrarTara.
+	 */
+	public void eliminarOrden(Integer orderNumber) throws NotFoundException, InvalidStateException, BusinessException;
 
 	/**
 	 * Registra la tara (pesaje inicial), genera la clave de activacion de

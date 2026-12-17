@@ -8,12 +8,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import ar.edu.iua.iw3.ordenes.model.Camion;
+import ar.edu.iua.iw3.ordenes.model.Chofer;
 import ar.edu.iua.iw3.ordenes.model.Orden;
 import jakarta.persistence.LockModeType;
 
 @Repository
 public interface OrdenRepository extends JpaRepository<Orden, Long> {
 	boolean existsByOrderNumber(Integer orderNumber);
+
+	/** Integridad referencial (ABM de camiones/choferes): impide eliminar un camion/chofer con ordenes asociadas. */
+	boolean existsByCamion(Camion camion);
+
+	boolean existsByChofer(Chofer chofer);
 
 	/**
 	 * Lectura simple, sin bloqueo: para consultarConciliacion (TP17), que

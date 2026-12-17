@@ -1,0 +1,879 @@
+{
+  "info": {
+    "name": "iw3 - ABM: modificar/eliminar ordenes, camiones y choferes (ROLE_SUPERVISOR)",
+    "description": "Cubre la ampliacion del ABM: PUT/DELETE de ordenes (solo en estado 1), PUT/DELETE de camiones y PUT/DELETE de choferes. Verifica autorizacion exclusiva de ROLE_SUPERVISOR, restricciones de unicidad al modificar, el gate de estado 1 para ordenes, y la integridad referencial al eliminar camiones/choferes con ordenes asociadas. Usa codigos externos y numeros de orden con sufijo de timestamp para no colisionar entre corridas.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "sufijo", "value": "" },
+    { "key": "tokenOperador", "value": "" },
+    { "key": "tokenSupervisor", "value": "" },
+    { "key": "camionId", "value": "" },
+    { "key": "camionExternalCodeA", "value": "" },
+    { "key": "camionExternalCodeB", "value": "" },
+    { "key": "camionAsociadoId", "value": "" },
+    { "key": "choferId", "value": "" },
+    { "key": "choferAsociadoId", "value": "" },
+    { "key": "ordenNumber", "value": "" },
+    { "key": "ordenAsociadaNumber", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "00 - Login (operador y supervisor) + sufijo unico",
+      "item": [
+        {
+          "name": "Login operador",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{operadorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{operadorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login operador responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenOperador', pm.response.text());",
+                  "pm.collectionVariables.set('sufijo', String(Date.now()));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login supervisor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{supervisorUsername}}", "type": "text" },
+                { "key": "password", "value": "{{supervisorPassword}}", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/login", "host": ["{{baseUrl}}"], "path": ["api", "v1", "login"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login supervisor responde 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('tokenSupervisor', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Alta de camion A (base para modificar/eliminar)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-ABM-A-{{sufijo}}\",\n  \"patente\": \"AAA111\",\n  \"descripcion\": \"Camion original\",\n  \"capacidadKg\": 12000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('camionId', d.id);",
+              "pm.collectionVariables.set('camionExternalCodeA', d.externalCode);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Alta de camion B (para probar unicidad cruzada)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-ABM-B-{{sufijo}}\",\n  \"patente\": \"BBB222\",\n  \"capacidadKg\": 9000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('camionExternalCodeB', d.externalCode);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Modificar camion A con operador (403)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenOperador}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"{{camionExternalCodeA}}\",\n  \"patente\": \"NOPERMITIDO\",\n  \"capacidadKg\": 1000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede modificar (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Modificar camion A usando el externalCode del camion B (409)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"{{camionExternalCodeB}}\",\n  \"patente\": \"AAA111\",\n  \"capacidadKg\": 12000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('externalCode de otro camion responde 409', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Modificar camion A con datos validos (200)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"{{camionExternalCodeA}}\",\n  \"patente\": \"ZZZ999\",\n  \"descripcion\": \"Camion modificado\",\n  \"capacidadKg\": 15000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('modificacion responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('refleja los nuevos datos', function () {",
+              "    pm.expect(d.patente).to.eql('ZZZ999');",
+              "    pm.expect(d.descripcion).to.eql('Camion modificado');",
+              "    pm.expect(d.capacidadKg).to.eql(15000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Modificar camion inexistente (404)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-INEXISTENTE-{{sufijo}}\",\n  \"patente\": \"XXX000\",\n  \"capacidadKg\": 1000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/999999999",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "999999999"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('inexistente responde 404', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Eliminar camion A con operador (403)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede eliminar (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Eliminar camion A sin ordenes asociadas (204)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('eliminacion responde 204', function () { pm.response.to.have.status(204); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - El camion A eliminado ya no existe (404)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('ya no existe (404)', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Alta de chofer (base para modificar/eliminar)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-ABM-{{sufijo}}\",\n  \"nombre\": \"Original\",\n  \"apellido\": \"Postman\",\n  \"documento\": \"30111222\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('choferId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Modificar chofer con operador (403)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenOperador}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-ABM-{{sufijo}}\",\n  \"nombre\": \"No\",\n  \"apellido\": \"Permitido\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/{{choferId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "{{choferId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede modificar (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Modificar chofer con datos validos (200)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-ABM-{{sufijo}}\",\n  \"nombre\": \"Modificado\",\n  \"apellido\": \"Postman2\",\n  \"documento\": \"30999888\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/{{choferId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "{{choferId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('modificacion responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('refleja los nuevos datos', function () {",
+              "    pm.expect(d.nombre).to.eql('Modificado');",
+              "    pm.expect(d.apellido).to.eql('Postman2');",
+              "    pm.expect(d.documento).to.eql('30999888');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 - Alta de camion+chofer asociados a una orden (para probar 409 de integridad)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CAM-ASOC-{{sufijo}}\",\n  \"patente\": \"ASC111\",\n  \"capacidadKg\": 12000\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/camiones", "host": ["{{baseUrl}}"], "path": ["api", "v1", "camiones"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('camionAsociadoId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 - Alta de chofer asociado a la misma orden",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalCode\": \"CHO-ASOC-{{sufijo}}\",\n  \"nombre\": \"Asociado\",\n  \"apellido\": \"Postman\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/choferes", "host": ["{{baseUrl}}"], "path": ["api", "v1", "choferes"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alta responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('choferAsociadoId', d.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 - Recibir orden asociada (201, referencia por id a camion/chofer)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{ordenAsociadaNumberSeed}},\n  \"fechaCargaPrevista\": \"2026-12-01T08:30:00\",\n  \"presetKg\": 10000.500,\n  \"camion\": { \"id\": {{camionAsociadoId}} },\n  \"chofer\": { \"id\": {{choferAsociadoId}} },\n  \"cliente\": { \"externalCode\": \"CLI-ABM-{{sufijo}}\", \"razonSocial\": \"Cliente ABM {{sufijo}}\" },\n  \"producto\": { \"externalCode\": \"PRD-ABM-{{sufijo}}\", \"nombre\": \"GLP\" }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('ordenAsociadaNumberSeed', 900000 + (Date.now() % 90000));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('recepcion responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('ordenAsociadaNumber', d.orderNumber);",
+              "pm.test('orden creada en estado 1', function () { pm.expect(d.estado).to.eql(1); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 - Eliminar camion asociado a una orden (409, no elimina en cascada)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/camiones/{{camionAsociadoId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "camiones", "{{camionAsociadoId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('camion asociado no se puede eliminar (409)', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 - Eliminar chofer asociado a una orden (409, no elimina en cascada)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/choferes/{{choferAsociadoId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "choferes", "{{choferAsociadoId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('chofer asociado no se puede eliminar (409)', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 - Recibir orden propia para modificar/eliminar (201, estado 1)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{ordenNumberSeed}},\n  \"fechaCargaPrevista\": \"2026-12-01T08:30:00\",\n  \"presetKg\": 10000.500,\n  \"camion\": { \"externalCode\": \"CAM-ORD-{{sufijo}}\", \"patente\": \"ORD111\", \"capacidadKg\": 12000 },\n  \"chofer\": { \"externalCode\": \"CHO-ORD-{{sufijo}}\", \"nombre\": \"Orden\", \"apellido\": \"Postman\" },\n  \"cliente\": { \"externalCode\": \"CLI-ORD-{{sufijo}}\", \"razonSocial\": \"Cliente Orden {{sufijo}}\" },\n  \"producto\": { \"externalCode\": \"PRD-ORD-{{sufijo}}\", \"nombre\": \"GLP\" }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('ordenNumberSeed', 800000 + (Date.now() % 90000));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('recepcion responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('ordenNumber', d.orderNumber);",
+              "pm.test('orden creada en estado 1', function () { pm.expect(d.estado).to.eql(1); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 - Modificar orden con operador (403)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenOperador}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fechaCargaPrevista\": \"2026-12-10T09:00:00\",\n  \"presetKg\": 20000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede modificar (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 - Modificar datos de recepcion de la orden en estado 1 (200)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fechaCargaPrevista\": \"2026-12-10T09:00:00\",\n  \"presetKg\": 20000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('modificacion responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('refleja los nuevos datos, sin cambiar el estado', function () {",
+              "    pm.expect(d.presetKg).to.eql(20000);",
+              "    pm.expect(d.estado).to.eql(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 - Modificar orden inexistente (404)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fechaCargaPrevista\": \"2026-12-10T09:00:00\",\n  \"presetKg\": 20000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/799999999",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "799999999"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('inexistente responde 404', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 - Registrar tara (estado 1 -> 2, deja a la orden fuera del gate de modificacion/eliminacion)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"taraKg\": 12000\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}/tara",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}", "tara"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('tara responde 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('orden en estado 2', function () { pm.expect(d.estado).to.eql(2); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 - Modificar orden fuera de estado 1 (409)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fechaCargaPrevista\": \"2026-12-10T09:00:00\",\n  \"presetKg\": 25000\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('fuera de estado 1 responde 409', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 - Eliminar orden fuera de estado 1 (409, actividad de carga a conservar)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('fuera de estado 1 responde 409', function () { pm.response.to.have.status(409); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 - Recibir una segunda orden (para eliminar en estado 1)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderNumber\": {{ordenEliminarSeed}},\n  \"fechaCargaPrevista\": \"2026-12-01T08:30:00\",\n  \"presetKg\": 10000.500,\n  \"camion\": { \"externalCode\": \"CAM-DEL2-{{sufijo}}\", \"patente\": \"DEL222\", \"capacidadKg\": 12000 },\n  \"chofer\": { \"externalCode\": \"CHO-DEL2-{{sufijo}}\", \"nombre\": \"Eliminar\", \"apellido\": \"Postman\" },\n  \"cliente\": { \"externalCode\": \"CLI-DEL2-{{sufijo}}\", \"razonSocial\": \"Cliente Eliminar {{sufijo}}\" },\n  \"producto\": { \"externalCode\": \"PRD-DEL2-{{sufijo}}\", \"nombre\": \"GLP\" }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/api/v1/orders", "host": ["{{baseUrl}}"], "path": ["api", "v1", "orders"] }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('ordenEliminarSeed', 700000 + (Date.now() % 90000));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('recepcion responde 201', function () { pm.response.to.have.status(201); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('ordenNumber', d.orderNumber);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 - Eliminar orden con operador (403)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('operador no puede eliminar (403)', function () { pm.response.to.have.status(403); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "27 - Eliminar orden en estado 1 (204)",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenSupervisor}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('eliminacion responde 204', function () { pm.response.to.have.status(204); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "28 - La orden eliminada ya no existe (404)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{tokenOperador}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('ya no existe (404)', function () { pm.response.to.have.status(404); });"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "29 - Eliminar orden sin token (401)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/{{ordenAsociadaNumber}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "v1", "orders", "{{ordenAsociadaNumber}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('sin token responde 401', function () { pm.response.to.have.status(401); });"]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -10,13 +10,16 @@ import org.springframework.stereotype.Service;
 import ar.edu.iua.iw3.business.execption.BusinessException;
 import ar.edu.iua.iw3.business.execption.FoundException;
 import ar.edu.iua.iw3.business.execption.NotFoundException;
+import ar.edu.iua.iw3.ordenes.business.exception.AssociatedEntityException;
 import ar.edu.iua.iw3.ordenes.business.exception.InvalidQueryParamException;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ChoferAltaRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ChoferDetalleResponse;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ChoferListadoResponse;
+import ar.edu.iua.iw3.ordenes.controllers.dto.ChoferModificacionRequest;
 import ar.edu.iua.iw3.ordenes.controllers.dto.ChoferResumenResponse;
 import ar.edu.iua.iw3.ordenes.model.Chofer;
 import ar.edu.iua.iw3.ordenes.model.persistence.ChoferRepository;
+import ar.edu.iua.iw3.ordenes.model.persistence.OrdenRepository;
 import lombok.extern.slf4j.Slf4j;
 
 /** Gestión de choferes, mismo criterio que CamionBusiness. */
@@ -28,6 +31,9 @@ public class ChoferBusiness implements IChoferBusiness {
 
 	@Autowired
 	private ChoferRepository choferDAO;
+
+	@Autowired
+	private OrdenRepository ordenDAO;
 
 	@Override
 	public ChoferListadoResponse listar(String busqueda, Integer page, Integer size) throws InvalidQueryParamException {
@@ -97,6 +103,63 @@ public class ChoferBusiness implements IChoferBusiness {
 			return new ChoferDetalleResponse(c.getId(), c.getExternalCode(), c.getNombre(), c.getApellido(),
 					c.getDocumento());
 		} catch (FoundException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			throw BusinessException.builder().ex(e).build();
+		}
+	}
+
+	@Override
+	public ChoferDetalleResponse modificar(Long id, ChoferModificacionRequest request)
+			throws NotFoundException, FoundException, BusinessException {
+		try {
+			Chofer c = choferDAO.findById(id)
+					.orElseThrow(() -> NotFoundException.builder().message("No existe un chofer con id=" + id).build());
+
+			// Unicidad contra cualquier OTRO chofer (nunca contra si mismo).
+			boolean duplicado = choferDAO.findByExternalCode(request.getExternalCode())
+					.filter(otro -> !otro.getId().equals(id)).isPresent();
+			if (duplicado) {
+				throw FoundException.builder()
+						.message("Ya existe un chofer con externalCode=" + request.getExternalCode()).build();
+			}
+
+			c.setExternalCode(request.getExternalCode());
+			c.setNombre(request.getNombre());
+			c.setApellido(request.getApellido());
+			c.setDocumento(request.getDocumento());
+
+			try {
+				c = choferDAO.save(c);
+			} catch (DataIntegrityViolationException e) {
+				throw FoundException.builder()
+						.message("Ya existe un chofer con externalCode=" + request.getExternalCode()).build();
+			}
+
+			return new ChoferDetalleResponse(c.getId(), c.getExternalCode(), c.getNombre(), c.getApellido(),
+					c.getDocumento());
+		} catch (NotFoundException | FoundException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			throw BusinessException.builder().ex(e).build();
+		}
+	}
+
+	@Override
+	public void eliminar(Long id) throws NotFoundException, AssociatedEntityException, BusinessException {
+		try {
+			Chofer c = choferDAO.findById(id)
+					.orElseThrow(() -> NotFoundException.builder().message("No existe un chofer con id=" + id).build());
+
+			if (ordenDAO.existsByChofer(c)) {
+				throw AssociatedEntityException.builder()
+						.message("No se puede eliminar el chofer id=" + id + ": tiene órdenes asociadas").build();
+			}
+
+			choferDAO.delete(c);
+		} catch (NotFoundException | AssociatedEntityException e) {
 			throw e;
 		} catch (Exception e) {
 			log.error(e.getMessage(), e);
